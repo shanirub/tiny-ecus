@@ -19,7 +19,7 @@ Each project's top-level `CMakeLists.txt` adds this directory with `set(EXTRA_CO
 |---|---|---|---|
 | `tiny_common` | Logs the boot banner (role, app version, chip, ESP-IDF version) | wheel node, gateway | no: it needs ESP-IDF |
 | `tiny_cmd` | Text command parser and dispatcher (`tiny_cmd`), and the line reader that assembles console input into lines (`tiny_line`) | wheel node, gateway (through `tiny_console`) | yes |
-| `tiny_console` | The console task: installs the driver for a transport (USB-Serial-JTAG or UART0), routes `printf` through it, and runs each input line through an app's `tiny_cmd` table | gateway (wheel node from Phase 2 E) | no: it needs ESP-IDF; its logic is `tiny_cmd`, which is |
+| [`tiny_console`](tiny_console/README.md) | The console task: installs the driver for a transport (USB-Serial-JTAG or UART0), routes `printf` through it, and runs each input line through an app's `tiny_cmd` table | gateway (wheel node from Phase 2 E) | no: it needs ESP-IDF; its logic is `tiny_cmd`, which is |
 | `tiny_qdec` | Quadrature decoder: turns the encoder's A/B levels into a signed position and counts invalid transitions | wheel node | yes, plus mutation tests |
 | `tiny_motor` | Motor run logic: timed runs, duty cap, slew limit, stall detection, the target change a speed controller uses, and the duty → DRV8833 pin mapping (slow or fast decay) | wheel node | yes, plus mutation tests |
 | `tiny_speed` | Wheel speed in milli-rpm from the encoder counts of one control period | wheel node | yes, plus mutation tests |
@@ -34,6 +34,6 @@ Each project's top-level `CMakeLists.txt` adds this directory with `set(EXTRA_CO
 ## More
 
 - **API:** each component's header in `include/` describes its functions, types and conventions.
-- **Diagrams:** `tiny_can/README.md` has class, sequence and state diagrams of how `tiny_can` works inside.
+- **Diagrams:** `tiny_can/README.md` has class, sequence and state diagrams of how `tiny_can` works inside. `tiny_console/README.md` shows how `tiny_console`, `tiny_line`, `tiny_cmd` and an app's command table work together, and in which order.
 - **Tests:** `test/README.md` lists what the host tests cover and what they don't.
 - **Adding a component:** create the directory with `CMakeLists.txt`, the source and `include/`, then add it to `PRIV_REQUIRES` of the project that uses it. If it's hardware-free, also add it to `test/host/CMakeLists.txt` with a `test_<component>.c`.

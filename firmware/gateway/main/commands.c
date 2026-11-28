@@ -7,6 +7,8 @@
 #include "esp_app_desc.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "tiny_can.h"
 
 static bool cmd_status(int argc, char *argv[], char *reply, size_t size)
@@ -20,12 +22,15 @@ static bool cmd_status(int argc, char *argv[], char *reply, size_t size)
     if (can_link_status_age(&age_ms)) {
         snprintf(age, sizeof age, "%" PRIu32, age_ms);
     }
-    snprintf(reply, size, "up_ms=%llu ver=%s heap=%lu can=%s status_age_ms=%s canmon=%s",
+    // Handlers run in the console task, so NULL is that task: the least free stack
+    // it has had since boot, in bytes on ESP-IDF (FreeRTOS counts in words elsewhere).
+    unsigned stack_free = (unsigned)uxTaskGetStackHighWaterMark(NULL);
+    snprintf(reply, size, "up_ms=%llu ver=%s heap=%lu can=%s status_age_ms=%s canmon=%s console_stack_free=%u",
              (unsigned long long)(esp_timer_get_time() / 1000),
              esp_app_get_description()->version,
              (unsigned long)esp_get_free_heap_size(),
              tiny_can_state_name(st.state), age,
-             can_link_monitor() ? "on" : "off");
+             can_link_monitor() ? "on" : "off", stack_free);
     return true;
 }
 
@@ -59,7 +64,7 @@ static bool cmd_canmon(int argc, char *argv[], char *reply, size_t size)
 }
 
 static const tiny_cmd_t s_cmds[] = {
-    {"STATUS", "STATUS", "uptime, firmware version, free heap, CAN state, ms since the last wheel status frame, monitor state",
+    {"STATUS", "STATUS", "uptime, firmware version, free heap, CAN state, ms since the last wheel status frame, monitor state, least free console stack since boot (bytes)",
      0, 0, cmd_status},
     {"CAN", "CAN", "CAN state, TEC/REC, frames sent/failed/rejected, received/dropped, bus errors, bus-off count",
      0, 0, cmd_can},

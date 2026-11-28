@@ -27,7 +27,10 @@ typedef enum {
 typedef struct {
     tiny_console_transport_t transport;
     const tiny_cmd_table_t *table;  // must stay valid for the life of the console
-    size_t tx_buffer;               // output bytes the driver buffers; printf blocks when it's full
+    size_t tx_buffer;               // output bytes the driver buffers. When it's full, printf waits:
+                                    // on UART0 until the line drains it (bounded by the baud rate);
+                                    // on USB-Serial-JTAG up to 50 ms, then output is dropped while
+                                    // no host reads the port
     size_t rx_buffer;               // input bytes the driver buffers
     uint32_t stack;                 // console task stack, bytes
     unsigned priority;              // console task priority
