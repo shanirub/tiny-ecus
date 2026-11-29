@@ -162,6 +162,7 @@ Future (not committed): image processing, an Android app, a Raspberry Pi CAN sni
 | Host tests are themselves checked by hand-picked mutation tests (`test/host/mutate.py`, deliberate bugs that a test must catch), run in CI (2026-10-28) | Proves each test can fail; the first run found two test gaps. Hand-picked, not generated, so a clean run doesn't prove the tests complete |
 | Each wheel-node GPIO is defined once, in `firmware/wheel_node/main/pins.h`; the reasons stay in the Phase 1 pin map (2026-10-29) | One place to change a pin; the plan keeps the why |
 | `PyQt6` pinned in `tools/requirements.txt` as matplotlib's window backend; `plot_run.py` prints a clear message when no window can open (2026-10-20) | A fresh clone must open the plot without extra system packages (Fedora lacks `tkinter` by default). Cost: ~260 MB in the venv, desktop only |
+| Release tags stay short from Phase 2 on: `v0.3`, `v0.4`, … (no description in the name; it goes in the tag message) (user, 2026-11-29) | IDF cuts the app version (`git describe --dirty`) to 31 characters (`esp_app_desc_t.version` is `char[32]`). With `v0.2-one-wheel-node` the `-dirty` mark is always cut off, so `STATUS` and bench logs can't tell an uncommitted build. `v0.3-NNN-gXXXXXXX-dirty` is 23 characters. The two existing tags stay; builds before the next tag still lose `-dirty` |
 
 ## Errors Encountered
 | Error | Attempt | Resolution |
