@@ -12,7 +12,8 @@
 #include "tiny_proto.h"
 
 // ESP32-CAM: GPIO14 has a weak pull-up at reset, so TX idles recessive while
-// the chip boots (findings.md, 2026-11-04).
+// the chip boots (findings.md, 2026-11-04; boot capture 2026-11-29: no edge
+// on TX through reset and boot).
 #define CAN_TX_GPIO   14
 #define CAN_RX_GPIO   13
 #define CAN_BITRATE   500000
@@ -51,9 +52,12 @@ static void rx_task(void *arg)
             atomic_store(&s_status_ms, now_ms());
             atomic_store(&s_status_seen, true);
         }
-        // printf blocks while the UART's TX buffer is full: at a high frame
-        // rate the monitor slows this task down and the RX queue overflows
-        // (counted as rx_dropped). Fine for a diagnostic.
+        // printf blocks while the UART's TX buffer is full: above about 400
+        // frames/s (one ~28-byte line each at 115200 baud) the monitor slows
+        // this task down, frames wait in the RX queue and, once it's full,
+        // are lost (counted as rx_dropped). That includes status frames, so
+        // status_age_ms then runs late or a status frame goes missing. Fine
+        // for a diagnostic; keep CANMON off for E.5 and the F timing checks.
         if (atomic_load(&s_monitor)) {
             print_frame(&f);
         }
@@ -81,7 +85,12 @@ bool can_link_status_age(uint32_t *age_ms)
     if (!atomic_load(&s_status_seen)) {
         return false;
     }
-    *age_ms = now_ms() - atomic_load(&s_status_ms);  // unsigned: right across the 49-day wrap
+    // Load the stored time before reading the clock: C doesn't order the two
+    // operands of '-', and if rx_task stored a newer time between a clock read
+    // and the load, the unsigned difference would wrap to about 4.29e9.
+    uint32_t last = atomic_load(&s_status_ms);
+    *age_ms = now_ms() - last;  // unsigned: right across the 49-day wrap
+
     return true;
 }
 
