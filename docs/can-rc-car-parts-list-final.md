@@ -27,7 +27,7 @@ One cart, about ₪210 in total. The MPU6050 in the same cart is for a separate 
 
 ## Ordered (wiring, option D), 2026-10-16, arrived 2026-11-02
 
-Everything in the table arrived as ordered: JST-XH pigtails with both male and female housings, 22 AWG solid core in several colors, 20 AWG stranded in red and black, and assorted WAGO connectors. The 470 µF caps below are now the only missing part.
+Everything in the table arrived as ordered: JST-XH pigtails with both male and female housings, 22 AWG solid core in several colors, 20 AWG stranded in red and black, and assorted WAGO connectors. The 470 µF caps below have arrived too (reported 2026-11-27), so nothing is missing now.
 
 | Part | Qty | Notes |
 | --- | --- | --- |
@@ -45,7 +45,8 @@ Everything in the table arrived as ordered: JST-XH pigtails with both male and f
 | ESP32-CAM + expansion board | 1 | Camera and WiFi gateway |
 | 2-deck acrylic 4WD chassis kit + wheels | 1 | Chosen 2026-10-15, mounted flipped (motors underneath); the first chassis is dropped. Check the new metal shafts fit the wheels |
 | Single-color LEDs | assorted | Corner lights, driven by each wheel node |
-| Basic stash: resistors, capacitors, wire, connectors | assorted | Includes LED resistors and 100 nF motor caps ("104"). Electrolytics on hand: 10 µF and 100 µF only, **no 470 µF** (found 2026-10-24); 100 µF is used as the bench bulk cap. 470 µF 50 V ordered 2026-10-28 (≥ 16 V needed; 50 V fine, just larger) for Phase 5 |
+| Basic stash: resistors, capacitors, wire, connectors | assorted | Includes LED resistors and 100 nF motor caps ("104"). Electrolytics on hand: 10 µF and 100 µF only, **no 470 µF** (found 2026-10-24); 100 µF is used as the bench bulk cap. 470 µF 50 V ordered 2026-10-28 (≥ 16 V needed; 50 V fine, just larger) for Phase 5, arrived (reported 2026-11-27) |
+| Spacers | assorted | For fixing boards to the chassis and a third deck on top (batteries, gateway). Arrived (reported 2026-11-27); thread size not recorded yet |
 | Multimeter | 1 | Buck output, cell voltages, current draw |
 | Logic analyzer | 1 | CAN debugging with PulseView |
 | Half-size breadboards | 2+ | One per side pod, bench phases |
