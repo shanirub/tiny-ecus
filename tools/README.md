@@ -58,7 +58,7 @@ Columns the tool doesn't know (from newer firmware) appear in the status line as
 tools/.venv/bin/python tools/send_cmd.py STATUS "HELP TELEM"
 ```
 
-Sends each command and prints its one-line reply (`OK ...` or `ERR ...`). Exits non-zero if any reply was `ERR` or missing. For the gateway add `--board cam` (port `/dev/ttyUSB0`):
+Sends each command and prints its one-line reply (`OK ...` or `ERR ...`). Exits 1 if any reply was `ERR` or missing, and 2 if the node doesn't take a command within 1 s (its firmware has no console, e.g. `can_probe`); it then stops instead of waiting. For the gateway add `--board cam` (port `/dev/ttyUSB0`):
 
 ```sh
 tools/.venv/bin/python tools/send_cmd.py --board cam STATUS CAN

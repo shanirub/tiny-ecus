@@ -15,6 +15,9 @@ BOARDS = ("c3", "cam")
 DEFAULT_PORTS = {"c3": "/dev/ttyACM0", "cam": "/dev/ttyUSB0"}
 CAM_BAUD = 115200
 CAM_BOOT_S = 1.0  # after the one reset prepare_cam_port() may cause: boot until the console reads
+# A write blocks while the node doesn't read its console (can_probe on the C3 has
+# none: send_cmd.py hung there for minutes, 2026-11-28); give up after this long.
+WRITE_TIMEOUT_S = 1.0
 
 
 def open_port(port: str, board: str = "c3") -> serial.Serial:
@@ -40,6 +43,7 @@ def _open_c3(port: str) -> serial.Serial:
     s.port = port
     s.baudrate = 115200  # ignored by USB-Serial-JTAG, needed by pyserial
     s.timeout = 0.05
+    s.write_timeout = WRITE_TIMEOUT_S
     s.dtr = True
     s.rts = False
     s.open()
@@ -82,6 +86,7 @@ def _open_cam(port: str) -> serial.Serial:
     s.port = port
     s.baudrate = 0  # B0: keeps the lines down; the CH340 stays at CAM_BAUD
     s.timeout = 0.05
+    s.write_timeout = WRITE_TIMEOUT_S
     s.dtr = False  # IO0 high
     s.rts = False  # EN high
     s.open()
@@ -91,8 +96,16 @@ def _open_cam(port: str) -> serial.Serial:
 
 
 def send(s, line: str) -> None:
-    s.write((line + "\n").encode("ascii"))
-    s.flush()
+    """Write one command line. Raises serial.SerialTimeoutException if the node
+    doesn't take it within WRITE_TIMEOUT_S."""
+    try:
+        s.write((line + "\n").encode("ascii"))
+        s.flush()
+    except serial.SerialTimeoutException:
+        # Drop what is still queued: otherwise close() waits for it to drain,
+        # up to the tty's closing_wait (30 s on /dev/ttyACM*, seen 2026-11-29).
+        s.reset_output_buffer()
+        raise
 
 
 class LineReader:

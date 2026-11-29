@@ -5,7 +5,8 @@ Each command waits for its one-line reply (OK ... / ERR ...) or a timeout, then
 the script exits: there is no open-ended monitor. Opening the port does not
 reset the board (see open_port in nodelink.py). Telemetry ("T,") and CAN
 monitor ("C,") lines are skipped; IDF log lines that arrive meanwhile are
-printed as they are.
+printed as they are. If the node doesn't read its console, the write gives up
+after WRITE_TIMEOUT_S and the script exits with status 2.
 
 Examples:
     tools/.venv/bin/python tools/send_cmd.py STATUS "HELP TELEM"
@@ -16,7 +17,9 @@ import argparse
 import sys
 import time
 
-from nodelink import BOARDS, DEFAULT_PORTS, LineReader, is_telemetry, open_port, parse_canmon, send
+import serial
+
+from nodelink import BOARDS, DEFAULT_PORTS, WRITE_TIMEOUT_S, LineReader, is_telemetry, open_port, parse_canmon, send
 
 
 def ask(s, cmd: str, timeout: float) -> bool:
@@ -48,7 +51,12 @@ def main() -> int:
     with open_port(args.port or DEFAULT_PORTS[args.board], args.board) as s:
         s.reset_input_buffer()
         for cmd in args.commands:
-            send(s, cmd)
+            try:
+                send(s, cmd)
+            except serial.SerialTimeoutException:
+                print(f">>> {cmd}")
+                print(f"<<< (write timed out after {WRITE_TIMEOUT_S:g} s: the node isn't reading its console)")
+                return 2
             ok = ask(s, cmd, args.timeout) and ok
     return 0 if ok else 1
 

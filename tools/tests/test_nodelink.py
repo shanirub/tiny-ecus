@@ -108,3 +108,22 @@ def test_cam_port_is_left_at_b0_once():
     finally:
         os.close(slave)
         os.close(master)
+
+
+class _RecordingSerial:
+    """Stands in for serial.Serial: keeps the settings, opens nothing."""
+
+    def __init__(self):
+        self.write_timeout = None
+
+    def open(self):
+        pass
+
+
+@pytest.mark.parametrize("board", ["c3", "cam"])
+def test_ports_get_a_write_timeout(monkeypatch, board):
+    import nodelink
+    monkeypatch.setattr(nodelink.serial, "Serial", _RecordingSerial)
+    monkeypatch.setattr(nodelink, "prepare_cam_port", lambda port: False)
+    s = open_port("/dev/null", board)
+    assert s.write_timeout == nodelink.WRITE_TIMEOUT_S
