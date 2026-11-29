@@ -54,4 +54,4 @@ The counter frame is 4 bytes, the counter as a little-endian `uint32`, so `02000
 
 ## Reading the output
 
-Never run `idf.py monitor`; read for a fixed time instead. On the C3, `tools/nodelink.py`'s `open_port()` opens the port without resetting it. On the ESP32-CAM-MB, `open_port(port, "cam")` does the same (it leaves the port at B0; see `tools/README.md`, "The port"); the first open after a flash still resets the board once.
+Never run `idf.py monitor`; read for a fixed time instead. On the C3, `tools/nodelink.py`'s `open_port()` opens the port without resetting it. On the ESP32-CAM-MB, `open_port(port, "cam")` does the same (it leaves the port at B0; see `tools/README.md`, "The port"); the first open after a flash, a replug or another program using the port still resets the board once.

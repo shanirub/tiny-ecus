@@ -76,7 +76,7 @@ Switches telemetry on, records it for a fixed time, then saves a CSV and a PNG u
 
 All three open the port in a way that doesn't reset the C3: DTR high, RTS low (see `open_port()` in `nodelink.py`). `idf.py monitor` does reset it, which is useful to see the boot log, but it never ends by itself.
 
-The gateway's ESP32-CAM-MB resets the ESP32 whenever RTS is on, and Linux turns RTS and DTR on at every open, except when the port's speed setting is B0. So `open_port(port, "cam")` leaves the port at B0 (the CH340 keeps sending at 115200). The first open after a flash or after plugging the board in sets this up, which resets the gateway once; later opens don't.
+The gateway's ESP32-CAM-MB resets the ESP32 whenever RTS is on, and Linux turns RTS and DTR on at every open, except when the port's speed setting is B0. So `open_port(port, "cam")` leaves the port at B0 (the CH340 keeps sending at 115200). Setting this up resets the gateway once. It's needed again whenever something else has changed the port's speed: after plugging the board in, after a flash (esptool), or after any other program opened the port at a real baud rate. Later opens don't reset it.
 
 ## Tests
 
