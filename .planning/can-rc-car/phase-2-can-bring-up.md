@@ -103,6 +103,7 @@ Wiring diagram (2026-11-05): [`docs/images/phase2-a-wiring.png`](../../docs/imag
 2. Gateway commands (C.1): `STATUS` (uptime, version, heap, CAN state, last status age), `CAN` (state, TEC/REC, frame counters, bus-off count), `CANMON ON|OFF` (prints each received frame as a line with its own prefix, like `T,` for telemetry). `DRIVE` and `STOP` are added in E, when the frames exist.
 3. `tools/nodelink.py`: `open_port()` takes a board type. For the CAM, find on the bench the DTR/RTS state that neither resets the ESP32 nor holds IO0 low, and record it in `findings.md`. Host tests for the new parsing (`CANMON` lines).
 **Done when:** `HELP`, `STATUS` and `CAN` answer through `send_cmd.py` on `/dev/ttyUSB0`, and opening/closing the port neither resets the gateway nor leaves it in download mode (checked with a bounded read).
+**Status (2026-11-08):** bench-checked on branch `phase2/c-console` (progress log). The DTR/RTS answer turned out to be "neither": the port is left at B0 instead (findings). The first open after a flash, a replug or another program using the port resets the gateway once. Reviewed file by file with the user 2026-11-28/29 (fixes on the branch, progress log); `main` merged in, CI green 2026-11-29.
 
 ### D. `tiny_proto`: frames from the DBC (PR; host-only, can go before B)
 1. `components/tiny_proto/tiny_proto.dbc` (the DBC above) and the generated `tiny_proto.c/.h`: `cantools generate_c_source --no-floating-point-numbers --database-name tiny_proto`. Pin `cantools==45.1.2` in `tools/requirements-test.txt` so regeneration is deterministic.
@@ -120,6 +121,7 @@ Wiring diagram (2026-11-05): [`docs/images/phase2-a-wiring.png`](../../docs/imag
 5. Interrupts (E.4): GPIO ISR service with `ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3` (encoder), TWAI `intr_priority = 1`; hardware filter for `0x100` plus the e-stop range. Keep the TWAI callback to copying the frame into the queue.
 6. Gateway: `DRIVE <rpm> [s]` streams setpoints every 20 ms for the run's time, then 0; when no `DRIVE` is active it streams 0 (this also re-arms the node). `STOP` sends 0 at once.
 7. E.5 stress check (test build: filter also accepts `0x7FF`): `can_probe` floods `0x7FF` at ~3000 frames/s while the wheel runs at 80 % duty with `PROBE ON`. Pass: encoder `invalid` stays 0; counts over a fixed number of wheel turns match a run without CAN; on the analyzer the encoder ISR is never delayed past the next edge. Fallbacks if it fails: 2× decoding; then an external counter or the ESP32-C6 (discussion in `task_plan.md`).
+8. Console stack check (added 2026-11-28, PR #17 review): the wheel node's `STATUS` reports `console_stack_free=` (`uxTaskGetStackHighWaterMark(NULL)` in the handler, bytes on ESP-IDF), as the gateway's does since item C. On the bench, after every command has run once (`HELP`, `HELP <each>`, each command with valid, invalid and out-of-range arguments, a too-long line), read `STATUS`. Pass: at least 1024 bytes free of the 4096; record the number in `progress.md`.
 **Done when:** Phase 1 commands work on `tiny_console`; `DRIVE 50 5` from the gateway runs the wheel at ≈ 50 rpm with status frames showing it and `setpoint_seen` following; unplugging CANH/CANL mid-run stops the wheel (analyzer: last setpoint → PWM 0) with `fault_timeout` shown until a 0 setpoint re-arms; the E.5 check passes.
 
 ### F. Exit test (PR: script + results)
@@ -144,7 +146,7 @@ Wiring diagram (2026-11-05): [`docs/images/phase2-a-wiring.png`](../../docs/imag
 
 ## Unverified (check during implementation)
 - `gpio_install_isr_service()` passing `ESP_INTR_FLAG_LEVEL3` through to the allocator on the C3 (E.5 of the code; check the GPIO driver source or the return value).
-- The DTR/RTS state that is safe with the MB's auto-reset circuit (C.3).
+- ~~The DTR/RTS state that is safe with the MB's auto-reset circuit (C.3)~~: none is, since Linux raises both on open; leaving the port at B0 avoids it (findings, 2026-11-08).
 - Whether the TWAI acceptance filter suppresses the RX interrupt entirely for rejected frames (expected; E.5's stress design relies on it, so the stress frames are ones the filter accepts).
 - ~~The generated code cross-compiles for the ESP32 and C3~~: checked 2026-11-04 with `riscv32-esp-elf-gcc` and `xtensa-esp32-elf-gcc`, `-Wall -Wextra -Werror`, clean. (Inside an IDF project build it's first compiled when a firmware requires it, in B/C/E.)
 - Which MB male pin is IO13/IO14 (read off at wiring).
