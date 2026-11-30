@@ -6,7 +6,7 @@ The firmware for one ESP32-C3 wheel node: one motor through a DRV8833, one Hall 
 |---|---|
 | `main/main.c` | `app_main`: starts the modules below and the 1 Hz LED blink |
 | `main/pins.h` | every GPIO the firmware uses, and nowhere else |
-| `main/console.c` | the serial commands (`HELP`, `STATUS`, `ENC`, `DUTY`, `SPEED`, `SET`, `GAINS`, `STOP`, `DECAY`, `PROBE`), one `OK`/`ERR` reply per line; how to use them, with real examples: `COMMANDS.md` |
+| `main/commands.c` | the serial commands (`HELP`, `STATUS`, `ENC`, `DUTY`, `SPEED`, `SET`, `GAINS`, `STOP`, `DECAY`, `PROBE`), run by `tiny_console` on the USB port, one `OK`/`ERR` reply per line; how to use them, with real examples: `COMMANDS.md` |
 | `main/telemetry.c` | `T,` lines on the USB port through a queue, so a slow port never blocks the drive task |
 | `main/encoder.c` | encoder pins and interrupt handler; decoding in `tiny_qdec`. It feeds B as the decoder's first channel, so positive duty counts up (item E; logs from before have the opposite sign) |
 | `main/drive.c` | motor PWM, driver pins and the 100 Hz drive loop, which also runs the speed controller and sends the telemetry rows; run logic in `tiny_motor`, speed in `tiny_speed`, controller in `tiny_pi` |
