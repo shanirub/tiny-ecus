@@ -29,7 +29,40 @@ bool drive_run(int32_t duty_pct, uint32_t seconds, int32_t *run_pct);
  */
 bool drive_speed(int32_t rpm, uint32_t seconds);
 
-/** Stop at once (coast, driver asleep) and clear a stall fault. */
+typedef enum {
+    DRIVE_CAN_OK,       // applied (a run started, changed or stopped, or re-armed)
+    DRIVE_CAN_LOCAL,    // ignored: a console run is going and has priority
+    DRIVE_CAN_TIMEOUT,  // ignored: fault_timeout is latched until a 0 setpoint
+    DRIVE_CAN_HELD,     // ignored: the console's STOP holds CAN runs off until a 0 setpoint
+    DRIVE_CAN_STALL,    // ignored: a stall fault is latched until the console's STOP
+} drive_can_result_t;
+
+/**
+ * Apply one CAN setpoint, in 0.1 rpm. Non-zero starts or continues a speed run
+ * that ends CAN_RUN_STEPS periods (100 ms) after the last setpoint; if it ends
+ * that way, fault_timeout latches. 0 stops a CAN run at once (coast) and clears
+ * fault_timeout and the console STOP's hold. Every setpoint is ignored while a
+ * console run is going.
+ */
+drive_can_result_t drive_can_setpoint(int32_t rpm_deci);
+
+typedef struct {
+    tiny_motor_mode_t mode;
+    int32_t duty_permille;  // output duty, signed
+    int32_t rpm_milli;      // speed measured in the last period
+    bool fault_timeout;     // latched: a CAN run lost its setpoints
+    bool can_run;           // the run going was started over CAN
+    bool can_hold;          // the console's STOP holds CAN runs off until a 0 setpoint
+} drive_snapshot_t;
+
+/** A consistent copy of the drive state, for the status frame and STATUS. */
+void drive_snapshot(drive_snapshot_t *out);
+
+/**
+ * Stop at once (coast, driver asleep) and clear a stall fault. Also holds CAN
+ * runs off until the gateway sends a 0 setpoint, so a DRIVE still streaming
+ * can't restart the wheel. fault_timeout stays; only a 0 setpoint clears it.
+ */
 void drive_stop(void);
 
 /**

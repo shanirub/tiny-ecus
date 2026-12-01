@@ -1,7 +1,9 @@
 #include "commands.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 
+#include "can_node.h"
 #include "drive.h"
 #include "encoder.h"
 #include "esp_app_desc.h"
@@ -10,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "telemetry.h"
+#include "tiny_can.h"
 
 static const char *mode_name(tiny_motor_mode_t mode)
 {
@@ -41,6 +44,26 @@ static bool cmd_status(int argc, char *argv[], char *reply, size_t size)
              (unsigned long)telemetry_dropped(),
              mode_name(mode), (long)duty, decay_name(decay),
              encoder_probe() ? "on" : "off", stack_free);
+    return true;
+}
+
+static bool cmd_can(int argc, char *argv[], char *reply, size_t size)
+{
+    (void)argc;
+    (void)argv;
+    tiny_can_stats_t st;
+    tiny_can_get_stats(&st);
+    can_node_stats_t cn;
+    can_node_get_stats(&cn);
+    drive_snapshot_t d;
+    drive_snapshot(&d);
+    // Worst case 186 characters (TEC/REC and counters at their type maximum), within the 187 a reply can carry.
+    snprintf(reply, size,
+             "state=%s tec=%u rec=%u sp=%" PRIu32 " seen=%u bad=%" PRIu32 " ign=%" PRIu32
+             " run=%s timeout=%d hold=%d tx_ok=%" PRIu32 " tx_rej=%" PRIu32 " rx_drop=%" PRIu32 " bus_off=%" PRIu32,
+             tiny_can_state_name(st.state), st.tec, st.rec, cn.setpoints, cn.setpoint_seen, cn.bad_frames,
+             cn.ignored, d.mode != TINY_MOTOR_RUN ? "none" : d.can_run ? "can" : "local",
+             d.fault_timeout, d.can_hold, st.tx_ok, st.tx_rejected, st.rx_dropped, st.bus_off);
     return true;
 }
 
@@ -224,6 +247,8 @@ static bool cmd_probe(int argc, char *argv[], char *reply, size_t size)
 static const tiny_cmd_t s_cmds[] = {
     {"STATUS", "STATUS", "uptime, firmware version, free heap, telemetry state and drops, drive mode, duty %, decay, probe, least free console stack since boot (bytes)",
      0, 0, cmd_status},
+    {"CAN", "CAN", "CAN state, TEC/REC, setpoints: received, last counter, bad, ignored; who runs the wheel, timeout latch, STOP hold, frames sent/rejected, RX drops, bus-offs",
+     0, 0, cmd_can},
     {"TELEM", "TELEM ON|OFF", "stream telemetry as CSV lines starting with T,",
      1, 1, cmd_telem},
     {"ENC", "ENC [ZERO]", "encoder position (counts) and invalid transitions; ZERO clears both first",

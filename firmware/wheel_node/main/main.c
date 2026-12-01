@@ -1,5 +1,6 @@
 #include <stdbool.h>
 
+#include "can_node.h"
 #include "commands.h"
 #include "drive.h"
 #include "driver/gpio.h"
@@ -44,6 +45,7 @@ void app_main(void)
     encoder_start();
     telemetry_start();
     drive_start();
+    can_node_start();  // hands setpoints to the drive, so after it
 
     // The C3's native USB port (/dev/ttyACM0); keeps GPIO20/21 (UART0) free.
     const tiny_console_config_t console = {

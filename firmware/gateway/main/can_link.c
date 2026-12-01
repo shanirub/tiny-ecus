@@ -20,10 +20,23 @@
 
 #define RX_STACK      3072
 #define RX_PRIORITY   6
+// The setpoint stream (Phase 2 D.2, E.6): every 20 ms, and the wheel node
+// stops 100 ms after the last one. Above the RX task, so a CANMON flood that
+// slows RX down can't delay the setpoints.
+#define TX_PERIOD_MS  20
+#define TX_STACK      3072
+#define TX_PRIORITY   7
 
 static atomic_bool s_monitor;
 static atomic_bool s_status_seen;
 static _Atomic uint32_t s_status_ms;  // uptime of the last status frame (32 bit: native atomics)
+
+// The drive being streamed; both fields change together, inside s_drive_lock.
+static int16_t s_drive_rpm_deci;
+static uint32_t s_drive_end_ms;  // uptime at which the stream drops back to 0
+static portMUX_TYPE s_drive_lock = portMUX_INITIALIZER_UNLOCKED;
+static TaskHandle_t s_tx_task;
+static _Atomic int16_t s_last_setpoint;  // 0.1 rpm, for STATUS
 
 static uint32_t now_ms(void)
 {
@@ -64,6 +77,70 @@ static void rx_task(void *arg)
     }
 }
 
+// The speed to send now: the drive's, until its end time, then 0.
+static int16_t current_setpoint(void)
+{
+    uint32_t now = now_ms();
+    portENTER_CRITICAL(&s_drive_lock);
+    // Signed difference: right across the 49-day wrap of the uptime in ms.
+    int16_t rpm = (int32_t)(s_drive_end_ms - now) > 0 ? s_drive_rpm_deci : 0;
+    portEXIT_CRITICAL(&s_drive_lock);
+    return rpm;
+}
+
+static void tx_task(void *arg)
+{
+    (void)arg;
+    uint8_t counter = 0;
+    TickType_t last_wake = xTaskGetTickCount();
+    for (;;) {
+        const struct tiny_proto_setpoint_0_t sp = {
+            .target_rpm = current_setpoint(),
+            .counter = counter,
+        };
+        uint8_t buf[TINY_PROTO_SETPOINT_0_LENGTH];
+        int len = tiny_proto_setpoint_0_pack(buf, &sp, sizeof buf);
+        // No wait for a TX slot: the next frame follows in 20 ms (tiny_can
+        // counts a rejected one as tx_rejected).
+        (void)tiny_can_send(TINY_PROTO_SETPOINT_0_FRAME_ID, buf, (uint8_t)len, 0);
+        atomic_store(&s_last_setpoint, sp.target_rpm);
+        counter++;
+        // Sleep to the next period, or less when DRIVE or STOP wakes the task
+        // to send their first frame at once. The period then restarts from
+        // that frame, so the gap to the next one stays 20 ms.
+        TickType_t period = pdMS_TO_TICKS(TX_PERIOD_MS);
+        TickType_t elapsed = xTaskGetTickCount() - last_wake;
+        if (ulTaskNotifyTake(pdTRUE, elapsed < period ? period - elapsed : 0) > 0) {
+            last_wake = xTaskGetTickCount();
+        } else {
+            last_wake += period;
+        }
+    }
+}
+
+void can_link_drive(int16_t rpm_deci, uint32_t ms)
+{
+    portENTER_CRITICAL(&s_drive_lock);
+    s_drive_rpm_deci = rpm_deci;
+    s_drive_end_ms = now_ms() + ms;
+    portEXIT_CRITICAL(&s_drive_lock);
+    xTaskNotifyGive(s_tx_task);
+}
+
+void can_link_stop(void)
+{
+    portENTER_CRITICAL(&s_drive_lock);
+    s_drive_rpm_deci = 0;
+    s_drive_end_ms = now_ms();
+    portEXIT_CRITICAL(&s_drive_lock);
+    xTaskNotifyGive(s_tx_task);
+}
+
+int16_t can_link_setpoint(void)
+{
+    return atomic_load(&s_last_setpoint);
+}
+
 void can_link_start(void)
 {
     const tiny_can_config_t cfg = {
@@ -77,6 +154,8 @@ void can_link_start(void)
     };
     ESP_ERROR_CHECK(tiny_can_start(&cfg));
     BaseType_t ok = xTaskCreate(rx_task, "can_rx", RX_STACK, NULL, RX_PRIORITY, NULL);
+    ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ok = xTaskCreate(tx_task, "can_tx", TX_STACK, NULL, TX_PRIORITY, &s_tx_task);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }
 
