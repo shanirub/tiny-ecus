@@ -34,7 +34,7 @@ typedef enum {
     DRIVE_CAN_LOCAL,    // ignored: a console run is going and has priority
     DRIVE_CAN_TIMEOUT,  // ignored: fault_timeout is latched until a 0 setpoint
     DRIVE_CAN_HELD,     // ignored: the console's STOP holds CAN runs off until a 0 setpoint
-    DRIVE_CAN_STALL,    // ignored: a stall fault is latched until the console's STOP
+    DRIVE_CAN_STALL,    // ignored: a stall fault is latched (a 0 setpoint clears one from a CAN run)
 } drive_can_result_t;
 
 /**

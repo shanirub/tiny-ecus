@@ -4,7 +4,7 @@
 Each command waits for its one-line reply (OK ... / ERR ...) or a timeout, then
 the script exits: there is no open-ended monitor. Opening the port does not
 reset the board (see open_port in nodelink.py). Telemetry ("T,") and CAN
-monitor ("C,") lines are skipped; IDF log lines that arrive meanwhile are
+monitor ("C,", "CT,") lines are skipped; IDF log lines that arrive meanwhile are
 printed as they are. If the node doesn't read its console, the write gives up
 after WRITE_TIMEOUT_S and the script exits with status 2.
 

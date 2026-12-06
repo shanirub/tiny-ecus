@@ -69,6 +69,7 @@ static uint32_t s_cmd_seq; // bumped by every command that changes the run
 static bool s_can_run;     // the run in progress was started by CAN setpoints, not the console
 static bool s_fault_timeout;  // a CAN run ran out of setpoints; latched until a 0 setpoint
 static bool s_can_hold;       // the console's STOP came; CAN runs wait for a 0 setpoint
+static bool s_stall_can;      // the latched stall tripped in a CAN run, so a 0 setpoint clears it
 static int32_t s_rpm_milli;   // last measured speed, for the status frame
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -160,6 +161,9 @@ static void drive_task(void *arg)
         // A stall also zeroes steps_left, but leaves the mode at FAULT.
         if (s_can_run && steps_before > 0 && s_motor.steps_left == 0 && mode == TINY_MOTOR_RUN) {
             s_fault_timeout = true;
+        }
+        if (mode == TINY_MOTOR_FAULT && s_can_run) {
+            s_stall_can = true;
         }
         if (mode != TINY_MOTOR_RUN) {
             s_speed_run = false;
@@ -297,13 +301,15 @@ drive_can_result_t drive_can_setpoint(int32_t rpm_deci)
     if (running && !s_can_run) {
         r = DRIVE_CAN_LOCAL;  // a console run has priority, 0 included (E.3)
     } else if (rpm_deci == 0) {
-        // Stop a CAN run at once and re-arm. A latched stall stays: only the
-        // console's STOP clears that, since the 0 stream would clear it
-        // within 20 ms.
-        if (running) {
+        // Stop a CAN run at once and re-arm. That clears a stall from a CAN
+        // run too: the gateway ends its drive when it sees the stall, and the
+        // motor restarts only on its next DRIVE (decided 2026-12-06). A stall
+        // from a console run stays until the console's STOP.
+        if (running || s_stall_can) {
             tiny_motor_stop(&s_motor);
             s_speed_run = false;
             s_can_run = false;
+            s_stall_can = false;
             s_cmd_seq++;
         }
         s_fault_timeout = false;
@@ -341,6 +347,7 @@ void drive_stop(void)
     tiny_motor_stop(&s_motor);
     s_speed_run = false;
     s_can_run = false;
+    s_stall_can = false;
     // Without this, a gateway still streaming DRIVE setpoints would start the
     // wheel again 20 ms later.
     s_can_hold = true;

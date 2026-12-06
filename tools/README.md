@@ -7,10 +7,11 @@ Python programs that talk to a node's console over USB: the wheel node's, and wi
 | `live.py` | at the bench: live plot and status, and a command line; runs until you quit it |
 | `send_cmd.py` | scripted: send commands, print each reply, exit |
 | `plot_run.py` | scripted: record telemetry for a fixed time, save a CSV and a PNG under `logs/` |
-| `nodelink.py` | shared by the three: opening the port, sending, splitting the input into lines, telemetry rows and the gateway's `CANMON` frames |
+| `canwatch.py` | scripted: follow the CAN bus through the gateway for a fixed time, decode the frames with the DBC, print a summary, save a CSV and a PNG under `logs/` |
+| `nodelink.py` | shared by the four: opening the port, sending, splitting the input into lines, telemetry rows and the gateway's `CANMON` frames |
 | `pi_figure.py` | no port: redraws the README's PI figure (`docs/images/pi-speed-control.png`) from the two runs kept in `docs/data/` |
 
-`send_cmd.py` and `plot_run.py` always end by themselves, so scripts (and Claude) use them. `live.py` is interactive and never ends by itself.
+`send_cmd.py`, `plot_run.py` and `canwatch.py` always end by themselves, so scripts (and Claude) use them. `live.py` is interactive and never ends by itself.
 
 ## Setup
 
@@ -71,6 +72,22 @@ tools/.venv/bin/python tools/plot_run.py --seconds 5 --label test --cmd "SPEED 6
 ```
 
 Switches telemetry on, records it for a fixed time, then saves a CSV and a PNG under `logs/` and opens a plot window. `--cmd "..."` sends extra commands at the start; `--no-show` skips the window.
+
+## canwatch.py
+
+```sh
+tools/.venv/bin/python tools/canwatch.py --seconds 8 --label drive --cmd "DRIVE 50 5" --no-show
+```
+
+Talks to the gateway (`/dev/ttyUSB0`). Sends `CANMON ON` and the `--cmd` commands, records the monitor's lines for a fixed time, sends `CANMON OFF`, then `WHEEL` and `CAN` for the end state. The gateway prints the frames it receives as `C,` lines and the setpoints it sends as `CT,` lines (a CAN controller doesn't receive its own frames), so both directions are in one capture. Each frame is decoded with `components/tiny_proto/tiny_proto.dbc`.
+
+It prints:
+
+- per stream (direction and ID): frame count, rate, mean and longest period, and frames missing by the counter;
+- how far the wheel's `setpoint_seen` trails the last setpoint sent (0 or 1 is normal);
+- a timeline: setpoint changes, the wheel's mode and fault changes, and the gateway's log lines (for example `wheel stalled: drive ended`).
+
+The CSV has one row per frame with a column per DBC signal (`SETPOINT_0.target_rpm`, `STATUS_0.rpm`, ...); the PNG shows the setpoint sent against the wheel's rpm, the duty below, and faults as dots. The gateway drops monitor lines it can't print in time (about 400 lines/s at 115200 baud) and the tool says how many; counter gaps then come from that, not from the bus. Above that rate use the logic analyzer.
 
 ## The port
 

@@ -239,6 +239,12 @@
 - Bus check without the motor (see Test Results and findings): frames decoded on the analyzer, both nodes error-active, TEC/REC 0. Right after the first gateway flash both nodes logged bus-offs for ≈ 20 s; not reproduced (findings).
 - Next: motor checks (need the user: PSU on, wheel free), then E.5 stress test, docs (`COMMANDS.md`, gateway commands, requirements rows).
 
+## Session: 2026-12-06 (Phase 2 E: stall handling, `canwatch.py`)
+- Stall during a CAN drive reopened by the user; decided (plan E.3a): the gateway decodes the status frame and ends its `DRIVE` on `fault_stall`; a 0 setpoint clears a stall from a CAN run (a console-run stall still needs the console's `STOP`). Replaces my earlier "a CAN 0 doesn't clear a stall".
+- Gateway: `WHEEL` command (decoded status, setpoint counters seen/sent, `drive_end` none/running/time/stop/stall); `CANMON` also prints the sent setpoints as `CT,` lines and reports `dropped=`; monitor output moved to its own task (priority 2) behind a 32-line queue, so neither CAN task waits on the UART any more.
+- New `tools/canwatch.py` (user chose a new tool over extending `plot_run.py`/`live.py`): bounded capture through the gateway, DBC decode, summary, CSV + PNG under `logs/`; `nodelink` parses `CT,`; `cantools` added to `tools/requirements.txt`. 49 tool tests pass.
+- Next: unchanged (motor checks need the user), plus the stall check with `canwatch.py --cmd "DRIVE 50 5"` and a held wheel.
+
 ## Test Results
 | Test | Input | Expected | Actual | Status |
 |------|-------|----------|--------|--------|
@@ -301,6 +307,8 @@
 | Write timeout (2026-11-29, tools review) | C3 on `can_probe` (no console): `send_cmd.py --board c3 STATUS CAN`; gateway: `send_cmd.py --board cam STATUS CAN`; pytest `tools/tests` without `test_tiny_proto_docs.py` (`cantools` missing in the local venv) | C3: exit 2 within ~1 s, no hang; gateway replies as before | C3: `(write timed out after 1 s …)`, exit 2, 1.08 s total (before: 30 s in `close()` after the timeout, before that minutes); gateway `STATUS`/`CAN` OK, exit 0, uptime continuous; 35 passed | pass |
 | E.1/E.8 wheel console on `tiny_console` (2026-11-30, `5c36813`) | Wheel node flashed; `send_cmd.py`: `STATUS`, `HELP`, `HELP <each>`, `HELP NOPE`, `TELEM ON/OFF/X`, `ENC`, `ENC ZERO`, `ENC X`, `DUTY`/`SPEED` out of range and malformed, `SET` valid / out of range / too many decimals / bad name, `GAINS`, `STOP`, `DECAY FAST/SLOW/X`, `PROBE ON/OFF/X`, unknown command, 9 words, a 120-char line, `STATUS`. No motor runs | One OK/ERR each as before; `console_stack_free` ≥ 1024 | All replies as designed; `console_stack_free=3152` after all of them (944 of 4096 used). Valid `DUTY`/`SPEED` not run yet (they turn the motor) | pass (motor commands pending) |
 | E CAN link, no motor (2026-12-01, `f294aaa`) | Both nodes flashed; `CAN` on both, gateway `STATUS`; 0.5 s capture at 4 MHz decoded on D2 (`logs/20261201-140605-e-bus.sr`); gateway reset by `prepare_cam_port` during a 4 s capture; gateway reflashed during a 30 s capture (`logs/20261201-140718-e-gw-flash.sr`) | Setpoints `0x100` (target 0) and status `0x180` every 20 ms, ACKed; `setpoint_seen` follows; TEC/REC 0 | Decoded: `0x100 [3] 00 00 nn` and `0x180 [7] 00 00 00 00 00 cc nn` alternating, all ACKed, byte 6 of the status = the last setpoint counter; node `sp` +50/s, `bad=0 ign=0`; gateway `status_age_ms` 10–13, both active, TEC/REC 0/0. Gateway reset: no errors on either node. Reflash: node error-passive (TEC 128, no ACKs while the gateway is in the bootloader), active again within 8 s. First flash of the session: gateway `bus_off=19`, node `bus_off=2`, recovered by themselves (not reproduced) | pass |
+
+| E stall handling + `canwatch.py`, no motor (2026-12-06) | Both nodes flashed (stall changes, `WHEEL`, `CT,` lines); `canwatch.py --seconds 3 --label idle --no-show`; `send_cmd.py --board cam WHEEL "HELP WHEEL" STATUS` | Both directions at 50/s, no gaps, `setpoint_seen` current; `WHEEL` decodes an idle wheel | 150 sent `0x100` + 150 received `0x180`, 50.0/s each, period max 20 ms, 0 missing, lag 0 on all 150, `dropped=0`; `WHEEL`: `mode=idle rpm=0.0 ... sp_seen=234 sp_sent=234 drive_end=none`; gateway `console_stack_free=2940`; `CAN` TEC/REC 0/0 (`logs/20261206-122956-can-idle.csv`) | pass (stall path needs the motor) |
 
 ## Error Log
 | Timestamp | Error | Attempt | Resolution |

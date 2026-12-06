@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tiny_can.h"
+#include "tiny_proto.h"
 
 static bool cmd_status(int argc, char *argv[], char *reply, size_t size)
 {
@@ -59,7 +60,44 @@ static bool cmd_canmon(int argc, char *argv[], char *reply, size_t size)
         snprintf(reply, size, "usage: CANMON ON|OFF");
         return false;
     }
-    snprintf(reply, size, "canmon %s", can_link_monitor() ? "on" : "off");
+    snprintf(reply, size, "canmon %s dropped=%" PRIu32, can_link_monitor() ? "on" : "off",
+             can_link_monitor_dropped());
+    return true;
+}
+
+static const char *wheel_mode_name(uint8_t mode)
+{
+    switch (mode) {
+    case TINY_PROTO_STATUS_0_MODE_IDLE_CHOICE: return "idle";
+    case TINY_PROTO_STATUS_0_MODE_RUN_CHOICE: return "run";
+    case TINY_PROTO_STATUS_0_MODE_FAULT_CHOICE: return "fault";
+    }
+    return "?";
+}
+
+static bool cmd_wheel(int argc, char *argv[], char *reply, size_t size)
+{
+    (void)argc;
+    (void)argv;
+    can_link_wheel_t w;
+    bool seen = can_link_wheel(&w);
+    uint32_t age_ms = 0;
+    seen = seen && can_link_status_age(&age_ms);
+    const char *end = can_link_drive_end_name(can_link_drive_end());
+    int drive = can_link_setpoint() / 10;
+    if (!seen) {
+        snprintf(reply, size, "status=none drive=%d drive_end=%s", drive, end);
+        return true;
+    }
+    // 0.1 rpm as a decimal without floats; the sign separately, so -0.5 keeps it.
+    int rpm = w.rpm_deci < 0 ? -w.rpm_deci : w.rpm_deci;
+    // Worst case about 125 characters, within the 187 a reply can carry.
+    snprintf(reply, size,
+             "mode=%s rpm=%s%d.%d duty=%d stall=%d timeout=%d age_ms=%" PRIu32
+             " sp_seen=%u sp_sent=%u drive=%d drive_end=%s",
+             wheel_mode_name(w.mode), w.rpm_deci < 0 ? "-" : "", rpm / 10, rpm % 10, w.duty_pct,
+             w.fault_stall, w.fault_timeout, age_ms, w.setpoint_seen, can_link_last_counter(),
+             drive, end);
     return true;
 }
 
@@ -99,7 +137,9 @@ static const tiny_cmd_t s_cmds[] = {
      1, 2, cmd_drive},
     {"STOP", "STOP", "end a DRIVE: setpoint 0 at once (stops CAN runs; a run started on the wheel's console ignores CAN)",
      0, 0, cmd_stop},
-    {"CANMON", "CANMON ON|OFF", "print every received frame as C,<ms>,<id>,<len>,<data hex>",
+    {"WHEEL", "WHEEL", "the wheel's last status frame: mode, rpm, duty %, faults, its age; setpoint counters seen/sent; drive (rpm) and how it ended",
+     0, 0, cmd_wheel},
+    {"CANMON", "CANMON ON|OFF", "print frames as C,<ms>,<id>,<len>,<data hex> (received) and CT,... (sent); reply counts lines dropped",
      1, 1, cmd_canmon},
 };
 

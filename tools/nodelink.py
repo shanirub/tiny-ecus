@@ -1,6 +1,6 @@
 """Serial link to a node: opening the port, sending commands, reading lines.
 
-Shared by send_cmd.py, plot_run.py and live.py, so the port setup that avoids
+Shared by send_cmd.py, plot_run.py, live.py and canwatch.py, so the port setup that avoids
 resetting the board exists in one place.
 """
 
@@ -126,22 +126,28 @@ def is_telemetry(line: str) -> bool:
 
 
 class CanFrame(NamedTuple):
-    ms: int  # gateway uptime when it took the frame from its queue
+    ms: int  # gateway uptime when it took the frame from the RX queue or gave it to the TX queue
     id: int
     data: bytes
+    sent: bool = False  # sent by the gateway ("CT,"), else received ("C,")
 
 
 def parse_canmon(line: str) -> CanFrame | None:
-    """A gateway CANMON line, "C,<ms>,<id hex>,<len>,<data hex>", as a frame;
-    None for any other line or a malformed one."""
-    if not line.startswith("C,"):
+    """A gateway CANMON line, "C,<ms>,<id hex>,<len>,<data hex>" for a received
+    frame or "CT,..." for one the gateway sent, as a frame; None for any other
+    line or a malformed one."""
+    if line.startswith("C,"):
+        sent, rest = False, line[2:]
+    elif line.startswith("CT,"):
+        sent, rest = True, line[3:]
+    else:
         return None
-    fields = line[2:].split(",")
+    fields = rest.split(",")
     if len(fields) != 4:
         return None
     ms, can_id, length, data = fields
     try:
-        frame = CanFrame(int(ms, 10), int(can_id, 16), bytes.fromhex(data))
+        frame = CanFrame(int(ms, 10), int(can_id, 16), bytes.fromhex(data), sent)
         n = int(length, 10)
     except ValueError:
         return None
