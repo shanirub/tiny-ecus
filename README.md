@@ -81,10 +81,10 @@ Each wheel node drives one DC motor through a DRV8833 driver, reads a Hall quadr
 | Path | Contents |
 |---|---|
 | [`firmware/wheel_node/`](firmware/wheel_node/README.md) | the ESP32-C3 wheel node: encoder interrupt, motor drive, control loop, console, telemetry |
-| [`firmware/gateway/`](firmware/gateway/) | the ESP32-CAM gateway |
+| [`firmware/gateway/`](firmware/gateway/README.md) | the ESP32-CAM gateway: CAN link to the wheel, setpoint stream, frame monitor, console |
 | [`components/`](components/README.md) | shared and hardware-free code: command parser, quadrature decoder, motor logic, speed, PI controller |
 | [`test/`](test/README.md) | host unit tests and the mutation-test harness |
-| [`tools/`](tools/README.md) | Python bench tools: telemetry recorder and plotter, live terminal dashboard, command sender |
+| [`tools/`](tools/README.md) | Python bench tools: telemetry recorder and plotter, live terminal dashboard (with a CAN panel), command sender, CAN capture and decoder |
 | [`docs/`](docs/) | architecture, parts list, design notes, wiring diagrams |
 
 ## Build and test
