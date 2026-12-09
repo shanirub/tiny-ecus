@@ -68,7 +68,7 @@ static float s_setpoint;   // its wanted speed, rpm
 static uint32_t s_cmd_seq; // bumped by every command that changes the run
 static bool s_can_run;     // the run in progress was started by CAN setpoints, not the console
 static bool s_fault_timeout;  // a CAN run ran out of setpoints; latched until a 0 setpoint
-static bool s_can_hold;       // the console's STOP came; CAN runs wait for a 0 setpoint
+static bool s_can_hold;       // the console started a run or sent STOP; CAN runs wait for a 0 setpoint
 static bool s_stall_can;      // the latched stall tripped in a CAN run, so a 0 setpoint clears it
 static int32_t s_rpm_milli;   // last measured speed, for the status frame
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -241,6 +241,7 @@ bool drive_run(int32_t duty_pct, uint32_t seconds, int32_t *run_pct)
     if (ok) {
         s_speed_run = false;
         s_can_run = false;  // the console takes over a CAN run (E.3)
+        s_can_hold = true;  // and CAN waits for a 0 after it ends (E.3b)
         s_cmd_seq++;
     }
     *run_pct = s_motor.target / 10;
@@ -285,6 +286,7 @@ bool drive_speed(int32_t rpm, uint32_t seconds)
     bool ok = start_speed_locked(setpoint, start, seconds * (1000 / PERIOD_MS));
     if (ok) {
         s_can_run = false;  // the console takes over a CAN run (E.3)
+        s_can_hold = true;  // and CAN waits for a 0 after it ends (E.3b)
     }
     portEXIT_CRITICAL(&s_lock);
     return ok;
@@ -299,7 +301,10 @@ drive_can_result_t drive_can_setpoint(int32_t rpm_deci)
     portENTER_CRITICAL(&s_lock);
     bool running = s_motor.mode == TINY_MOTOR_RUN;
     if (running && !s_can_run) {
-        r = DRIVE_CAN_LOCAL;  // a console run has priority, 0 included (E.3)
+        // A console run has priority, 0 included (E.3). Its hold stays set,
+        // so a DRIVE still streaming can't restart the wheel when it ends;
+        // the gateway idles at 0, which clears the hold within 20 ms (E.3b).
+        r = DRIVE_CAN_LOCAL;
     } else if (rpm_deci == 0) {
         // Stop a CAN run at once and re-arm. That clears a stall from a CAN
         // run too: the gateway ends its drive when it sees the stall, and the
@@ -349,7 +354,7 @@ void drive_stop(void)
     s_can_run = false;
     s_stall_can = false;
     // Without this, a gateway still streaming DRIVE setpoints would start the
-    // wheel again 20 ms later.
+    // wheel again 20 ms later (E.3b, user 2026-12-09).
     s_can_hold = true;
     s_cmd_seq++;
     portEXIT_CRITICAL(&s_lock);
