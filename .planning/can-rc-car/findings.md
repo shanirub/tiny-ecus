@@ -286,3 +286,9 @@ For the open option in `option-wheel-node-pcb.md`. Web content, so treat as roug
 - A 2026 comparison blog (secondary, US-based) estimates ≈ $33 landed for 5 boards with DHL ≈ $18. Source: https://pamfinds.pages.dev/guides/jlcpcb-vs-pcbway-vs-osh-park/
 - No Israel-specific JLCPCB rate or transit time found. Israeli import VAT threshold not checked.
 - Trace widths (IPC-2221, outer layer, computed by Claude): 3 A → 1.4 mm (1 oz, +10 °C) / 0.9 mm (1 oz, +20 °C); 6 A → 3.6 mm (1 oz, +10 °C). Table in `option-wheel-node-pcb.md`.
+
+## `tiny_can` loses a TX slot on every bus-off (2026-12-09)
+- Seen: after the wire-pull test (progress, "E bus loss during a `DRIVE`") the wheel node received setpoints normally but never transmitted again: `tx_ok` frozen, every `tiny_can_send()` rejected (status frames, 50/s). Wheel `tx_queue_len` 4 → 5 slots; wheel `bus_off` = 5. Gateway: 17 slots, `bus_off` = 1, still sending.
+- Cause (likely, from IDF 6.1 `components/esp_driver_twai/esp_twai_onchip.c`): `tiny_can` returns a TX slot to its free list only in `on_tx_done`. On bus-off the frame in the controller (`p_curr_tx`) is dropped: on recovery the ISR either refills `p_curr_tx` from the queue (`_node_start_tx_batch_from_isr`) or clears it (`_node_mark_tx_idle`), without `on_tx_done` for the dropped frame. One slot leaks per bus-off; after `tx_queue_len + 1` bus-offs the node can't send. Not confirmed with a debugger; the counts match exactly.
+- Also: the restart branch runs only on a BUS_OFF → ACTIVE event; a recovery that reports PASSIVE first (as here, REC 134 while RX was still noisy) would leave `hw_busy` set. Not needed to explain this case; unverified.
+- Consequence: a wheel that can't send status frames is invisible to the gateway (`WHEEL` only shows a growing `age_ms`), so E.3a's stall-ending can't work for it.
