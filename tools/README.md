@@ -40,6 +40,11 @@ On start it sends `TELEM ON`. The screen, from the top:
 - **Duty plot:** the same 10 s, in %.
 - **CAN line:** the node's CAN state (green active, yellow warning or passive, red bus-off), TEC/REC, setpoints received and frames sent per second, sends rejected per second, free TX slots, bus-offs and slots reclaimed after them, and who runs the wheel (`can`, `local` for a console run, `none`). From hidden `CAN` and `CANDIAG` polls every 0.5 s; the rates are the change in the counters between two polls. See `CANDIAG` in [`COMMANDS.md`](../firmware/wheel_node/COMMANDS.md). Firmware without these commands shows "no CAN command" and isn't polled again.
 - **CAN plot:** the same 10 s, frames per second: sent (thick) and setpoints received (thin). Both sit at 50 with the gateway running; a bus-off shows as a drop to 0 and the recovery about 1 s later. It keeps running with telemetry off. Half a second is its finest step; single frames are the logic analyzer's job.
+
+![live.py CAN panel during an RX-wire pull](../docs/images/tools-live-can.png)
+
+*The CAN panel while the wheel's CAN RX wire was pulled for about 3 s (2026-12-09). Top: bus-off, nothing sent or received, every send rejected. Bottom, 6 s later: back to 50 frames/s each way; each of the 4 bus-offs during the pull had its TX slot reclaimed.*
+
 - **Console:** every command sent and every line that isn't telemetry (replies, ESP-IDF log lines), with the PC's time.
 - **Input line:** any node command; Enter sends it. `HELP` lists the commands.
 
