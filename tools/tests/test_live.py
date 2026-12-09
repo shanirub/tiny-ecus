@@ -114,9 +114,13 @@ def test_enter_sends_the_command_and_up_recalls_it(node):
 def test_escape_sends_stop_even_while_typing(node):
     async def scenario(app, pilot):
         await pilot.press(*"SPEED 9")
+        before = len(node.port.sent())
         await pilot.press("escape")
         await pilot.pause(0.1)
-        assert node.port.sent()[-1] == "STOP"
+        # The background polls (CAN every 0.5 s) may follow the STOP.
+        after = node.port.sent()[before:]
+        assert "STOP" in after
+        assert not any(c.startswith("SPEED") for c in after)
     run(node, scenario)
 
 
