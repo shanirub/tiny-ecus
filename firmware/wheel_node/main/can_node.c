@@ -109,9 +109,13 @@ void can_node_start(void)
         // the TWAI handler, never the other way round.
         .intr_priority = 1,
         // Exactly the setpoint (E.4): every other frame is dropped in hardware,
-        // with no interrupt.
+        // with no interrupt. The E.5 stress build accepts every ID instead.
         .filter_id = TINY_PROTO_SETPOINT_0_FRAME_ID,
+#if CONFIG_WHEEL_CAN_ACCEPT_ALL
+        .filter_mask = 0,
+#else
         .filter_mask = 0x7FF,
+#endif
         .rx_queue_len = 8,
         .tx_queue_len = 4,
     };

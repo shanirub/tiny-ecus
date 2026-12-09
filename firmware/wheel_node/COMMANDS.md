@@ -275,11 +275,11 @@ The node sends its status frame (mode, rpm, duty, faults, `seen`) every 20 ms wh
 
 ### CANDIAG: CAN sending, in detail
 
-`CANDIAG: CAN TX diagnostics: frames sent/failed/rejected, free TX slots, free driver queue places, bus-offs, recoveries and the state the last one went to, slots reclaimed after bus-offs`
+`CANDIAG: CAN TX diagnostics: frames sent/failed/rejected, free TX slots, free driver queue places, frames received/dropped, bus-offs, recoveries and the state the last one went to, slots reclaimed after bus-offs`
 
 ```
 >>> CANDIAG
-<<< OK state=active tx_ok=13366 tx_failed=0 tx_rej=774 free_slots=5 drv_tx_free=4 bus_off=10 recoveries=10 last_recovery=active reclaimed=10
+<<< OK state=active tx_ok=158 tx_failed=0 tx_rej=0 free_slots=5 drv_tx_free=4 rx=174 rx_drop=0 bus_off=0 recoveries=0 last_recovery=active reclaimed=0
 ```
 
 The node sends each frame in two steps. `tiny_can` copies it into one of its own TX slots (5 on the wheel node), because the ESP-IDF driver keeps only a pointer to the frame, not a copy. Then it hands that pointer to the driver's queue (4 places), where it waits while the controller sends the frame before it. The driver gives the slot back when the frame is done.
@@ -291,6 +291,7 @@ The node sends each frame in two steps. `tiny_can` copies it into one of its own
 | `tx_rej` | sends refused before reaching the bus: no free slot, or bus-off |
 | `free_slots` | `tiny_can` TX slots not lent to the driver: 4 or 5 normally (one may be on the wire), 0 means the node can't send |
 | `drv_tx_free` | free places in the driver's queue: 4 normally |
+| `rx`, `rx_drop` | frames received through the hardware filter (normally only the setpoints, 50 a second), and frames lost because the receive queue was full (should be 0) |
 | `bus_off`, `recoveries` | times the node went bus-off, and times it came back |
 | `last_recovery` | the state the node went to when it last came back |
 | `reclaimed` | slots freed after a bus-off: on the C3 the driver drops the frame a bus-off aborted without handing its slot back, so `tiny_can` frees the slots once the driver is idle again. Before that fix the node stopped sending after 5 bus-offs (findings, 2026-12-09) |

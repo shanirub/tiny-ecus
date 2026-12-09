@@ -12,6 +12,17 @@ The firmware for one ESP32-C3 wheel node: one motor through a DRV8833, one Hall 
 | `main/drive.c` | motor PWM, driver pins and the 100 Hz drive loop, which also runs the speed controller and sends the telemetry rows; run logic in `tiny_motor`, speed in `tiny_speed`, controller in `tiny_pi`. Also who may run the wheel: CAN setpoints, the 100 ms timeout latch, the console's priority and hold (rules in `COMMANDS.md`, Safety limits) |
 | `main/can_node.c` | the node on CAN (Phase 2 E): `tiny_can` on TX GPIO4 / RX GPIO3 at 500 kbit/s, setpoint frames (`0x100`) in, handed to `drive.c`; the status frame (`0x180`) out every 20 ms. Frame layout from `tiny_proto` |
 
+## Stress test build
+
+For the E.5 check (encoder under CAN load) the wheel needs to take a flood of frames on other IDs into its CAN interrupt, which the normal build's hardware filter drops. `sdkconfig.stress` sets `WHEEL_CAN_ACCEPT_ALL`, which opens the filter (the software still acts only on the setpoint frame). From this directory, with ESP-IDF v6.1 active:
+
+```sh
+idf.py -B build-stress -D SDKCONFIG=build-stress/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.stress" build
+idf.py -B build-stress -p /dev/ttyACM0 flash
+```
+
+Flash the normal build again afterwards. `CANDIAG`'s `rx` shows whether the flood arrives (about 3000 more per second).
+
 ## Telemetry
 
 `TELEM ON` streams one CSV row per 10 ms control period, sent by the drive task. Each row describes the period that just ended, so its counts and the duty that produced them are on the same line. `tools/plot_run.py` records and plots them.

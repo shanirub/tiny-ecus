@@ -1,0 +1,12 @@
+menu "wheel_node"
+
+    config WHEEL_CAN_ACCEPT_ALL
+        bool "Accept every CAN ID in hardware (E.5 stress test build only)"
+        default n
+        help
+            Opens the TWAI acceptance filter so that frames on other IDs (the
+            0x7FF flood from can_probe) reach the interrupt handler, which is
+            the load the E.5 stress check needs. The software still acts only
+            on the setpoint frame. Never set in a normal build.
+
+endmenu

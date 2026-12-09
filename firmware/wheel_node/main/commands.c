@@ -75,9 +75,9 @@ static bool cmd_candiag(int argc, char *argv[], char *reply, size_t size)
     tiny_can_get_stats(&st);
     snprintf(reply, size,
              "state=%s tx_ok=%" PRIu32 " tx_failed=%" PRIu32 " tx_rej=%" PRIu32 " free_slots=%u drv_tx_free=%u"
-             " bus_off=%" PRIu32 " recoveries=%" PRIu32 " last_recovery=%s reclaimed=%" PRIu32,
+             " rx=%" PRIu32 " rx_drop=%" PRIu32 " bus_off=%" PRIu32 " recoveries=%" PRIu32 " last_recovery=%s reclaimed=%" PRIu32,
              tiny_can_state_name(st.state), st.tx_ok, st.tx_failed, st.tx_rejected, st.free_slots, st.drv_tx_free,
-             st.bus_off, st.recoveries, tiny_can_state_name(st.last_recovery), st.reclaimed);
+             st.rx, st.rx_dropped, st.bus_off, st.recoveries, tiny_can_state_name(st.last_recovery), st.reclaimed);
     return true;
 }
 
@@ -263,7 +263,7 @@ static const tiny_cmd_t s_cmds[] = {
      0, 0, cmd_status},
     {"CAN", "CAN", "CAN state, TEC/REC, setpoints: received, last counter, bad, ignored; who runs the wheel, timeout latch, STOP hold, frames sent/rejected, RX drops, bus-offs",
      0, 0, cmd_can},
-    {"CANDIAG", "CANDIAG", "CAN TX diagnostics: frames sent/failed/rejected, free TX slots, free driver queue places, bus-offs, recoveries and the state the last one went to, slots reclaimed after bus-offs",
+    {"CANDIAG", "CANDIAG", "CAN TX diagnostics: frames sent/failed/rejected, free TX slots, free driver queue places, frames received/dropped, bus-offs, recoveries and the state the last one went to, slots reclaimed after bus-offs",
      0, 0, cmd_candiag},
     {"TELEM", "TELEM ON|OFF", "stream telemetry as CSV lines starting with T,",
      1, 1, cmd_telem},
