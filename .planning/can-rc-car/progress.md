@@ -245,6 +245,12 @@
 - New `tools/canwatch.py` (user chose a new tool over extending `plot_run.py`/`live.py`): bounded capture through the gateway, DBC decode, summary, CSV + PNG under `logs/`; `nodelink` parses `CT,`; `cantools` added to `tools/requirements.txt`. 49 tool tests pass.
 - Next: unchanged (motor checks need the user), plus the stall check with `canwatch.py --cmd "DRIVE 50 5"` and a held wheel.
 
+## Session: 2026-12-09 (bench regression before the E motor checks)
+- The user powered the motor (PSU 7.4 V / 1.5 A) with the analyzer connected and asked for known tests first, after a long break from motor runs.
+- First `DUTY ±20 2`: the firmware drove normally but the encoder read 0 counts (2 invalid): the encoder was unplugged. The user reconnected it; every repeat ran normally. The PSU camera was pointed away at first, then held by PipeWire until the user's viewer closed.
+- Regression rows below: open loop within ≈ 4 % of the 2026-11-01 curve (slower, cold start), PI ±60 and the 30 → 80 step as in Phase 1 E, `STOP` mid-run, PSU currents. Not repeated: the stall trip (needs the user's hand).
+- Firmware on both boards reports `…-g1721053`: built just before `ec42f72` was committed.
+
 ## Test Results
 | Test | Input | Expected | Actual | Status |
 |------|-------|----------|--------|--------|
@@ -309,6 +315,9 @@
 | E CAN link, no motor (2026-12-01, `f294aaa`) | Both nodes flashed; `CAN` on both, gateway `STATUS`; 0.5 s capture at 4 MHz decoded on D2 (`logs/20261201-140605-e-bus.sr`); gateway reset by `prepare_cam_port` during a 4 s capture; gateway reflashed during a 30 s capture (`logs/20261201-140718-e-gw-flash.sr`) | Setpoints `0x100` (target 0) and status `0x180` every 20 ms, ACKed; `setpoint_seen` follows; TEC/REC 0 | Decoded: `0x100 [3] 00 00 nn` and `0x180 [7] 00 00 00 00 00 cc nn` alternating, all ACKed, byte 6 of the status = the last setpoint counter; node `sp` +50/s, `bad=0 ign=0`; gateway `status_age_ms` 10–13, both active, TEC/REC 0/0. Gateway reset: no errors on either node. Reflash: node error-passive (TEC 128, no ACKs while the gateway is in the bootloader), active again within 8 s. First flash of the session: gateway `bus_off=19`, node `bus_off=2`, recovered by themselves (not reproduced) | pass |
 
 | E stall handling + `canwatch.py`, no motor (2026-12-06) | Both nodes flashed (stall changes, `WHEEL`, `CT,` lines); `canwatch.py --seconds 3 --label idle --no-show`; `send_cmd.py --board cam WHEEL "HELP WHEEL" STATUS` | Both directions at 50/s, no gaps, `setpoint_seen` current; `WHEEL` decodes an idle wheel | 150 sent `0x100` + 150 received `0x180`, 50.0/s each, period max 20 ms, 0 missing, lag 0 on all 150, `dropped=0`; `WHEEL`: `mode=idle rpm=0.0 ... sp_seen=234 sp_sent=234 drive_end=none`; gateway `console_stack_free=2940`; `CAN` TEC/REC 0/0 (`logs/20261206-122956-can-idle.csv`) | pass (stall path needs the motor) |
+| Regression, open loop (2026-12-09) | Wheel node as flashed for E (`ec42f72` code), PSU 7.4 V / 1.5 A, wheel free; `plot_run.py`: `ENC ZERO` + `DUTY ±20 2`, `DUTY 30/50/80 3`; hold = rows after the first 0.5 s | Direction and speed as on 2026-11-01 (curve ≈ 23 / 36.9 / 64.3 / 105.4 rpm) | +20 %: +3012 counts, 21.1 rpm; −20 %: −3195, −22.4; 30 %: 35.5; 50 %: 61.9; 80 %: 101.3 rpm; ≈ 4 % slower throughout (cold, as the warm-up drift in findings); invalid 0, drops 0 (`logs/20261209-1427*-regr-*.csv`) | pass |
+| Regression, speed loop (2026-12-09) | `SPEED ±60 6`; `SPEED 30 6` then `SPEED 80 3` after 3 s (inline script on `nodelink`); PSU camera 1 frame/s | As Phase 1 E: 90 % at 120 ms, peak ≈ 65; step 90 % at 90 ms, peak 81.9, settled 80.17 | ±60: 90 % at 120 ms both ways, peak ±63.9, steady mean ±60.15 (10 ms rows 58.3–61.1), duty ≈ 48 %; step: 30.21 before, 90 % at 100 ms, peak 81.9, settled mean 80.05; PSU 7.40 V, 0.029 A at 30 rpm, 0.085 A at 80 rpm, 0.000 A idle (`logs/20261209-regr-step30-80.csv`) | pass |
+| Regression, `STOP` mid-run (2026-12-09) | `SPEED 60 6`, `STOP` after 1.5 s, telemetry | Duty 0 at once, coast, idle | `OK stopped`; next 10 ms row mode 0 duty 0, rpm 59.7 → 47.2 in 40 ms (coast); `STATUS` idle, `ENC` invalid 0 | pass |
 
 ## Error Log
 | Timestamp | Error | Attempt | Resolution |
