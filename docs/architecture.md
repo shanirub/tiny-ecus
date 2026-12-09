@@ -36,7 +36,7 @@ flowchart TD
     laptop["laptop"] -->|"USB"| mb["ESP32-CAM-MB, USB-UART"]
     mb -->|"UART0, text commands"| gw
     laptop -.->|"WiFi: TCP text commands, Phase 6<br/>video, Phase 7"| gw
-    gw["ESP32-CAM gateway<br/>command parser, operator-link watchdog, status aggregation<br/>TWAI on free GPIOs, TBD Phase 2<br/>SN65HVD230, 120 Ω kept: bus end"]
+    gw["ESP32-CAM gateway<br/>command parser, operator-link watchdog, status aggregation<br/>TWAI: TX GPIO14, RX GPIO13<br/>SN65HVD230, 120 Ω kept: bus end"]
     gw ===|"CANH / CANL"| bus
     subgraph bus ["CAN bus: twisted pair, daisy-chained"]
         direction LR
