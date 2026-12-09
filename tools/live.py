@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live view of a wheel node: telemetry plot, status line and a command line.
+"""Live view of a wheel node: telemetry plot, status line, CAN panel and a command line.
 
 Interactive, runs until you quit it (Ctrl+Q). For scripted, time-bounded use
 there are send_cmd.py and plot_run.py; only one program can hold the port.
@@ -33,6 +33,8 @@ from nodelink import LineReader, Telemetry, is_telemetry, open_port, send
 WINDOW_S = 10.0     # plot span
 REFRESH_S = 0.1     # screen updates; the node sends a row every 10 ms
 POLL_S = 2.0        # hidden STATUS and ENC, for version, drops and invalid
+CAN_POLL_S = 0.5    # hidden CAN and CANDIAG, for the CAN panel
+CAN_STALE_S = 2.0   # no CAN reply for this long: the panel greys out
 STALE_S = 0.5       # no row for this long: telemetry is off or the link is gone
 RETRY_S = 0.5       # reopening a lost port
 
@@ -175,6 +177,11 @@ class LiveApp(App):
     Plot { border: round $primary; border-title-color: $text; }
     #speed { height: 2fr; min-height: 8; }
     #duty { height: 1fr; min-height: 6; }
+    #can { height: 1; padding: 0 1; background: $boost; }
+    #can.warn { background: $warning; color: $text; }
+    #can.busoff { background: $error; color: $text; text-style: bold; }
+    #can.idle { color: $text-muted; }
+    #can_plot { height: 1fr; min-height: 6; }
     #console { height: 1fr; min-height: 4; border: round $primary-darken-2; }
     #cmd { dock: bottom; margin-bottom: 1; }
     """
@@ -197,7 +204,14 @@ class LiveApp(App):
         self.dirty = False
         self.ever_up = False
         self.node = {"ver": "?", "drops": "?", "drive": "?", "invalid": "?"}
-        self.hidden = {"STATUS": 0, "ENC": 0}
+        self.hidden = {"STATUS": 0, "ENC": 0, "CAN": 0, "CANDIAG": 0}
+        self.can: dict[str, str] = {}  # newest fields from the CAN and CANDIAG replies
+        self.can_at = 0.0
+        self.can_last: tuple[float, int, int, int] | None = None  # (time, setpoints, tx_ok, tx_rej)
+        # (time, setpoints received/s, frames sent/s, sends rejected/s), last WINDOW_S
+        self.can_rates: collections.deque[tuple[float, float, float, float]] = collections.deque()
+        self.can_unsupported: set[str] = set()  # commands older firmware doesn't know
+        self.can_dirty = False
         self.history: list[str] = []
         self.history_pos = 0
         self._shut = False
@@ -213,6 +227,10 @@ class LiveApp(App):
         duty = Plot(id="duty")
         duty.border_title = "duty (%)"
         yield duty
+        yield Static(id="can")
+        can_plot = Plot(id="can_plot")
+        can_plot.border_title = "CAN frames/s: sent (thick) · setpoints received (thin)"
+        yield can_plot
         console = RichLog(id="console", wrap=True, markup=False)
         console.border_title = "console"
         yield console
@@ -223,6 +241,7 @@ class LiveApp(App):
         self.link.start()
         self.set_interval(REFRESH_S, self.tick)
         self.set_interval(POLL_S, self.poll)
+        self.set_interval(CAN_POLL_S, self.poll_can)
         self.query_one("#cmd", Input).focus()
         self.refresh_top()
         self.refresh_status()
@@ -243,9 +262,13 @@ class LiveApp(App):
                 self.on_line(item)
         self.refresh_top()
         self.refresh_status()
+        self.refresh_can()
         if self.dirty:
             self.dirty = False
             self.refresh_plots()
+        if self.can_dirty:
+            self.can_dirty = False
+            self.refresh_can_plot()
 
     def on_link_up(self) -> None:
         if not self.ever_up:
@@ -255,9 +278,11 @@ class LiveApp(App):
         else:
             self.log_line("link back. If the node was reset, telemetry is off: send TELEM ON")
         self.poll()
+        self.poll_can()
 
     def on_link_down(self) -> None:
-        self.hidden = {"STATUS": 0, "ENC": 0}
+        self.hidden = {"STATUS": 0, "ENC": 0, "CAN": 0, "CANDIAG": 0}
+        self.can_last = None
         self.log_line("link lost; retrying")
 
     def on_line(self, line: str) -> None:
@@ -289,22 +314,63 @@ class LiveApp(App):
             kind = "STATUS"
         elif line.startswith("OK pos="):
             kind = "ENC"
+        elif line.startswith("OK state="):
+            kind = "CANDIAG" if " free_slots=" in line else "CAN"
+        elif line.startswith("ERR unknown command 'CAN"):
+            # Firmware from before the command: stop polling it, quietly.
+            cmd = line.split("'")[1].upper()
+            if cmd in ("CAN", "CANDIAG") and self.hidden[cmd] > 0:
+                self.hidden[cmd] -= 1
+                self.can_unsupported.add(cmd)
+                return True
+            return False
         if kind is None:
             return False
-        for word in line[3:].split():
-            key, _, value = word.partition("=")
-            if key in ("ver", "drops", "drive", "invalid"):
-                self.node[key] = value
+        fields = dict(word.partition("=")[::2] for word in line[3:].split())
+        if kind in ("CAN", "CANDIAG"):
+            self.can.update(fields)
+            self.can_at = time.monotonic()
+            if kind == "CAN":
+                self.add_can_sample(fields)
+        else:
+            for key in ("ver", "drops", "drive", "invalid"):
+                if key in fields:
+                    self.node[key] = fields[key]
         if self.hidden[kind] > 0:
             self.hidden[kind] -= 1
             return True
         return False
+
+    def add_can_sample(self, fields: dict[str, str]) -> None:
+        """Frame rates from the change in the CAN reply's counters since the
+        previous poll."""
+        try:
+            now = time.monotonic()
+            sample = (now, int(fields["sp"]), int(fields["tx_ok"]), int(fields["tx_rej"]))
+        except (KeyError, ValueError):
+            return
+        prev, self.can_last = self.can_last, sample
+        if prev is None:
+            return
+        dt = sample[0] - prev[0]
+        deltas = [b - a for a, b in zip(prev[1:], sample[1:])]
+        if dt <= 0 or min(deltas) < 0:  # counters went back: the node was reset
+            return
+        self.can_rates.append((now, *(d / dt for d in deltas)))
+        while self.can_rates and now - self.can_rates[0][0] > WINDOW_S:
+            self.can_rates.popleft()
+        self.can_dirty = True
 
     # --- outgoing ---
 
     def poll(self) -> None:
         for cmd in ("STATUS", "ENC"):
             if self.link.send(cmd):
+                self.hidden[cmd] += 1
+
+    def poll_can(self) -> None:
+        for cmd in ("CAN", "CANDIAG"):
+            if cmd not in self.can_unsupported and self.link.send(cmd):
                 self.hidden[cmd] += 1
 
     def send_logged(self, cmd: str) -> None:
@@ -404,6 +470,45 @@ class LiveApp(App):
         # Columns this tool doesn't know yet (newer firmware) show raw.
         parts += [f"{k}={v}" for k, v in row.items() if k not in known]
         bar.update("   ".join(parts) + "   " + tail)
+
+    def refresh_can(self) -> None:
+        bar = self.query_one("#can", Static)
+        bar.remove_class("warn", "busoff", "idle")
+        if "CAN" in self.can_unsupported:
+            bar.add_class("idle")
+            bar.update("CAN: this firmware has no CAN command")
+            return
+        c = self.can
+        if not c or time.monotonic() - self.can_at > CAN_STALE_S:
+            bar.add_class("idle")
+            bar.update("CAN: no reply yet" if not c else "CAN: no reply for 2 s")
+            return
+        state = c.get("state", "?")
+        if state == "bus-off":
+            bar.add_class("busoff")
+        elif state in ("warning", "passive"):
+            bar.add_class("warn")
+        parts = [f"CAN {state}", f"TEC/REC {c.get('tec', '?')}/{c.get('rec', '?')}"]
+        if self.can_rates:
+            _, sp, tx, rej = self.can_rates[-1]
+            parts.append(f"setpoints in {sp:2.0f}/s  sent {tx:2.0f}/s  rejected {rej:2.0f}/s")
+        if "free_slots" in c:
+            parts.append(f"free slots {c['free_slots']}")
+        parts.append(f"bus-offs {c.get('bus_off', '?')}"
+                     + (f" (reclaimed {c['reclaimed']})" if "reclaimed" in c else ""))
+        if "run" in c:
+            parts.append(f"run by {c['run']}")
+        bar.update("   ".join(parts))
+
+    def refresh_can_plot(self) -> None:
+        if not self.can_rates:
+            return
+        now = time.monotonic()
+        t = [r[0] - now for r in self.can_rates]
+        received = [r[1] for r in self.can_rates]
+        sent = [r[2] for r in self.can_rates]
+        hi = max(65.0, max(received + sent) + 5)
+        self.query_one("#can_plot", Plot).show(t, [(received, True), (sent, False)], (-5, hi), 25)
 
     def refresh_plots(self) -> None:
         if not self.rows:

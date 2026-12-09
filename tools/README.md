@@ -38,6 +38,8 @@ On start it sends `TELEM ON`. The screen, from the top:
 - **Status line:** the newest telemetry row with units: mode (`idle`, `DUTY run`, `SPEED run`), setpoint, speed, duty, counts. Then `drops` and the encoder's `invalid` count, read from `STATUS` and `ENC`, which the tool sends every 2 s without showing their replies. A stall turns the line red until it is cleared.
 - **Speed plot:** the last 10 s; speed as the thick line, the setpoint as the thin one. The setpoint shows wherever the speed differs from it.
 - **Duty plot:** the same 10 s, in %.
+- **CAN line:** the node's CAN state (green active, yellow warning or passive, red bus-off), TEC/REC, setpoints received and frames sent per second, sends rejected per second, free TX slots, bus-offs and slots reclaimed after them, and who runs the wheel (`can`, `local` for a console run, `none`). From hidden `CAN` and `CANDIAG` polls every 0.5 s; the rates are the change in the counters between two polls. See `CANDIAG` in [`COMMANDS.md`](../firmware/wheel_node/COMMANDS.md). Firmware without these commands shows "no CAN command" and isn't polled again.
+- **CAN plot:** the same 10 s, frames per second: sent (thick) and setpoints received (thin). Both sit at 50 with the gateway running; a bus-off shows as a drop to 0 and the recovery about 1 s later. It keeps running with telemetry off. Half a second is its finest step; single frames are the logic analyzer's job.
 - **Console:** every command sent and every line that isn't telemetry (replies, ESP-IDF log lines), with the PC's time.
 - **Input line:** any node command; Enter sends it. `HELP` lists the commands.
 
@@ -50,6 +52,8 @@ On start it sends `TELEM ON`. The screen, from the top:
 | F1 | key help in the console |
 
 If the port goes away (cable pulled, board reset), the top bar shows "link lost" and the tool reopens the port by itself when it's back. After a reconnect it sends only the hidden `STATUS`/`ENC` polls, nothing that changes the node. A node that was reset has telemetry off, so send `TELEM ON`. Unlike the scripts, the tool doesn't send `STOP` on a stall: the driver is already off and latched, and you clear it yourself with Esc.
+
+The hidden polls' replies stay out of the console; the same command typed by you shows its reply.
 
 Columns the tool doesn't know (from newer firmware) appear in the status line as `name=value`.
 
