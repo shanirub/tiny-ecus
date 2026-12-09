@@ -9,6 +9,7 @@
 #include "esp_twai_onchip.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 static const char *TAG = "tiny_can";
@@ -26,10 +27,25 @@ static tx_slot_t *s_slots;
 static QueueHandle_t s_free_slots;  // indices of unused TX slots
 static QueueHandle_t s_rx;          // tiny_can_frame_t
 static TaskHandle_t s_recover_task;
+// Held by tiny_can_send() while it lends a slot to the driver, and by
+// reclaim_slots() while it checks the driver is idle and frees every slot.
+static SemaphoreHandle_t s_send_lock;
+static uint8_t s_n_slots;
+
+// Notification bits from on_state_change to recover_task.
+#define NOTIFY_BUS_OFF    (1u << 0)
+#define NOTIFY_RECOVERED  (1u << 1)
+#define RECLAIM_WAIT_MS   50  // the driver queue empties in a few ms at 500 kbit/s
 
 // Written only by the TWAI ISR (or, for tx_rejected, by tiny_can_send() under
 // s_stats_lock); read as whole 32-bit words.
-static volatile uint32_t s_tx_ok, s_tx_failed, s_rx_count, s_rx_dropped, s_bus_off;
+static volatile uint32_t s_tx_ok, s_tx_failed, s_rx_count, s_rx_dropped, s_bus_off, s_recoveries;
+static uint32_t s_reclaimed;  // written only by recover_task
+// The driver's error state, kept by on_state_change so tiny_can_send() can
+// skip sends while bus-off: the driver would refuse each one with an error
+// log line, 50 a second from a cyclic sender.
+static volatile twai_error_state_t s_state = TWAI_ERROR_ACTIVE;
+static volatile twai_error_state_t s_last_recovery = TWAI_ERROR_ACTIVE;
 static uint32_t s_tx_rejected;
 static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -72,24 +88,63 @@ static bool on_state_change(twai_node_handle_t node, const twai_state_change_eve
 {
     (void)node;
     (void)ctx;
-    if (ev->new_sta != TWAI_ERROR_BUS_OFF) {
+    s_state = ev->new_sta;
+    uint32_t bits = 0;
+    if (ev->old_sta == TWAI_ERROR_BUS_OFF && ev->new_sta != TWAI_ERROR_BUS_OFF) {
+        s_last_recovery = ev->new_sta;
+        s_recoveries++;
+        bits |= NOTIFY_RECOVERED;
+    }
+    if (ev->new_sta == TWAI_ERROR_BUS_OFF) {
+        s_bus_off++;
+        bits |= NOTIFY_BUS_OFF;
+    }
+    if (bits == 0) {
         return false;
     }
-    s_bus_off++;
     BaseType_t woken = pdFALSE;
-    vTaskNotifyGiveFromISR(s_recover_task, &woken);
+    xTaskNotifyFromISR(s_recover_task, bits, eSetBits, &woken);
     return woken == pdTRUE;
+}
+
+// IDF 6.1 drops the frame a bus-off aborted without calling on_tx_done for it
+// (seen on the C3, findings 2026-12-09), so its slot would stay lent forever:
+// after 5 bus-offs the wheel node had none left. Once the driver is idle again
+// no slot can be lent, so every slot is free: rebuild the free list. Sends are
+// held off meanwhile; one that comes in then is rejected (timeout 0) or waits.
+static void reclaim_slots(void)
+{
+    xSemaphoreTake(s_send_lock, portMAX_DELAY);
+    if (twai_node_transmit_wait_all_done(s_node, RECLAIM_WAIT_MS) == ESP_OK) {
+        const uint8_t free_before = (uint8_t)uxQueueMessagesWaiting(s_free_slots);
+        if (free_before < s_n_slots) {
+            xQueueReset(s_free_slots);
+            for (uint8_t i = 0; i < s_n_slots; i++) {
+                xQueueSend(s_free_slots, &i, 0);
+            }
+            s_reclaimed += s_n_slots - free_before;
+            ESP_LOGW(TAG, "reclaimed %u TX slot(s) after bus-off", s_n_slots - free_before);
+        }
+    }
+    // Not idle (bus-off again, or still sending): the next recovery tries again.
+    xSemaphoreGive(s_send_lock);
 }
 
 static void recover_task(void *arg)
 {
     (void)arg;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        vTaskDelay(pdMS_TO_TICKS(TINY_CAN_RECOVER_DELAY_MS));
-        const esp_err_t err = twai_node_recover(s_node);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "recover: %s", esp_err_to_name(err));
+        uint32_t bits = 0;
+        xTaskNotifyWait(0, UINT32_MAX, &bits, portMAX_DELAY);
+        if (bits & NOTIFY_RECOVERED) {
+            reclaim_slots();
+        }
+        if (bits & NOTIFY_BUS_OFF) {
+            vTaskDelay(pdMS_TO_TICKS(TINY_CAN_RECOVER_DELAY_MS));
+            const esp_err_t err = twai_node_recover(s_node);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "recover: %s", esp_err_to_name(err));
+            }
         }
     }
 }
@@ -103,10 +158,12 @@ esp_err_t tiny_can_start(const tiny_can_config_t *cfg)
     // One slot more than the driver's queue: the frame in the controller isn't
     // in the queue, so tiny_can_send() never blocks inside the driver.
     const uint32_t n_slots = cfg->tx_queue_len + 1;
+    s_n_slots = (uint8_t)n_slots;
     s_slots = calloc(n_slots, sizeof *s_slots);
     s_free_slots = xQueueCreate(n_slots, sizeof(uint8_t));
     s_rx = xQueueCreate(cfg->rx_queue_len, sizeof(tiny_can_frame_t));
-    ESP_RETURN_ON_FALSE(s_slots && s_free_slots && s_rx, ESP_ERR_NO_MEM, TAG, "no memory");
+    s_send_lock = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_slots && s_free_slots && s_rx && s_send_lock, ESP_ERR_NO_MEM, TAG, "no memory");
     for (uint8_t i = 0; i < n_slots; i++) {
         xQueueSend(s_free_slots, &i, 0);
     }
@@ -166,8 +223,21 @@ esp_err_t tiny_can_send(uint32_t id, const uint8_t *data, uint8_t len, uint32_t 
     if (id > TWAI_STD_ID_MASK || len > TINY_CAN_MAX_LEN || (len > 0 && data == NULL)) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (s_state == TWAI_ERROR_BUS_OFF) {
+        count_rejected();
+        return ESP_ERR_INVALID_STATE;
+    }
+    // One deadline for the lock and the slot together.
+    const TickType_t start = xTaskGetTickCount();
+    const TickType_t wait = pdMS_TO_TICKS(timeout_ms);
+    if (xSemaphoreTake(s_send_lock, wait) != pdTRUE) {
+        count_rejected();
+        return ESP_ERR_TIMEOUT;
+    }
+    const TickType_t spent = xTaskGetTickCount() - start;
     uint8_t idx;
-    if (xQueueReceive(s_free_slots, &idx, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+    if (xQueueReceive(s_free_slots, &idx, spent < wait ? wait - spent : 0) != pdTRUE) {
+        xSemaphoreGive(s_send_lock);
         count_rejected();
         return ESP_ERR_TIMEOUT;
     }
@@ -185,6 +255,7 @@ esp_err_t tiny_can_send(uint32_t id, const uint8_t *data, uint8_t len, uint32_t 
         xQueueSend(s_free_slots, &idx, 0);
         count_rejected();
     }
+    xSemaphoreGive(s_send_lock);
     return err;
 }
 
@@ -215,6 +286,11 @@ void tiny_can_get_stats(tiny_can_stats_t *out)
     out->rx_dropped = s_rx_dropped;
     out->bus_errors = rec.bus_err_num;
     out->bus_off = s_bus_off;
+    out->free_slots = (uint8_t)uxQueueMessagesWaiting(s_free_slots);
+    out->drv_tx_free = (uint8_t)st.tx_queue_remaining;
+    out->last_recovery = (tiny_can_state_t)s_last_recovery;
+    out->recoveries = s_recoveries;
+    out->reclaimed = s_reclaimed;
 }
 
 const char *tiny_can_state_name(tiny_can_state_t state)

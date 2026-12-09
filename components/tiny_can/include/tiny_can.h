@@ -13,7 +13,9 @@
 //   tiny_can_receive() from a task.
 // - Bus-off recovery: after bus-off, a small task waits TINY_CAN_RECOVER_DELAY_MS
 //   and starts the recovery (the controller then needs 128 x 11 recessive bits
-//   before it rejoins). Bus-off events are counted.
+//   before it rejoins). Bus-off events are counted. Once the node is back and
+//   idle, the task frees any TX slot the driver kept (IDF 6.1 drops the frame a
+//   bus-off aborted without reporting it; findings 2026-12-09).
 // - Counters for diagnostics (tiny_can_get_stats()).
 //
 // Classic CAN only, 11-bit (standard) IDs, no remote frames.
@@ -66,6 +68,12 @@ typedef struct {
     uint32_t rx_dropped;   // frames received while the RX queue was full
     uint32_t bus_errors;   // bit, stuff, form, ACK errors and lost arbitrations seen by the controller
     uint32_t bus_off;      // times the node went bus-off
+    // Diagnostics for the TX-after-bus-off fault (findings 2026-12-09):
+    uint8_t free_slots;    // tiny_can TX slots not lent to the driver
+    uint8_t drv_tx_free;   // free places in the driver's TX queue
+    tiny_can_state_t last_recovery;  // the state the node went to when it last left bus-off
+    uint32_t recoveries;   // times the node left bus-off
+    uint32_t reclaimed;    // TX slots freed after a bus-off: frames the driver dropped without on_tx_done
 } tiny_can_stats_t;
 
 /**
