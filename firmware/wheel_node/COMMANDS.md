@@ -244,6 +244,30 @@ Slow decay is the default and the one measured to work well: the speed follows t
 
 Measurement only; off at boot. Connect the analyzer as D0 = encoder A, D1 = encoder B, D2 = GPIO1, GND to the C3's GND. How to read the capture: `README.md` (Interrupt probe).
 
+### CANDIAG: CAN sending, in detail
+
+`CANDIAG: CAN TX diagnostics: frames sent/failed/rejected, free TX slots, free driver queue places, bus-offs, recoveries and the state the last one went to, slots reclaimed after bus-offs`
+
+```
+>>> CANDIAG
+<<< OK state=active tx_ok=13366 tx_failed=0 tx_rej=774 free_slots=5 drv_tx_free=4 bus_off=10 recoveries=10 last_recovery=active reclaimed=10
+```
+
+The node sends each frame in two steps. `tiny_can` copies it into one of its own TX slots (5 on the wheel node), because the ESP-IDF driver keeps only a pointer to the frame, not a copy. Then it hands that pointer to the driver's queue (4 places), where it waits while the controller sends the frame before it. The driver gives the slot back when the frame is done.
+
+| Field | Meaning |
+|---|---|
+| `state` | `active` (normal), `warning`, `passive` (many errors; the node stays quieter about them) or `bus-off` (the node has disconnected itself after too many failed sends; it rejoins by itself about 1 s later) |
+| `tx_ok`, `tx_failed` | frames sent and acknowledged; frames the controller gave up on |
+| `tx_rej` | sends refused before reaching the bus: no free slot, or bus-off |
+| `free_slots` | `tiny_can` TX slots not lent to the driver: 4 or 5 normally (one may be on the wire), 0 means the node can't send |
+| `drv_tx_free` | free places in the driver's queue: 4 normally |
+| `bus_off`, `recoveries` | times the node went bus-off, and times it came back |
+| `last_recovery` | the state the node went to when it last came back |
+| `reclaimed` | slots freed after a bus-off: on the C3 the driver drops the frame a bus-off aborted without handing its slot back, so `tiny_can` frees the slots once the driver is idle again. Before that fix the node stopped sending after 5 bus-offs (findings, 2026-12-09) |
+
+Read together: `reclaimed` should rise with `bus_off`, and `free_slots` should be back at 4–5 shortly after each recovery. Low `free_slots` while `drv_tx_free` is 4 would mean a slot leak again; `drv_tx_free` at 0 would mean the driver stopped sending.
+
 ## A typical bench session
 
 ```sh
