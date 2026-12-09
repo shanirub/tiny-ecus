@@ -296,3 +296,8 @@ For the open option in `option-wheel-node-pcb.md`. Web content, so treat as roug
 - Also: `tiny_can_send()` now returns `ESP_ERR_INVALID_STATE` without calling the driver while bus-off (state kept by `on_state_change`), since the driver logged an error line for each refused send, 50/s, mixed into console replies.
 - Checked: 3 RX-wire pulls of ≈ 5 s, 34 bus-offs in all, every slot reclaimed, free slots back to 5 and status frames flowing after each; no driver error lines with the second change (`logs/20261209-candiag-reclaim-fix.log`).
 - Consequence before the fix: a wheel that can't send status frames is invisible to the gateway (`WHEEL` only shows a growing `age_ms`) while still obeying setpoints, so E.3a's stall-ending can't work for it.
+
+## Logic analyzer channels (2026-12-09)
+- Saleae Logic clone, 8 channels, `sigrok-cli -d fx2lafw` (seen as `fx2lafw:conn=1.6`). Clipped now: D0 = gateway TX, D1 = C3 TX, D2 = gateway RX (CAN, since Phase 2 A), D3 = encoder A (C3 GPIO6, green), D4 = ISR probe (C3 GPIO1), D5 = encoder B (C3 GPIO20, blue); D6, D7 free. Unconnected channels read 1.
+- Identified from the signals, not from the clip labels: CAN channels toggle at idle; with `PROBE ON` and the wheel turned (motor `DUTY 20 2`, then by hand), D3 and D5 toggled in quadrature and D4 pulsed once per encoder edge (17378 edges = 2 × (4345 + 4344)), pulses ≈ 1 µs. A vs B from the phase: at a rising D3 edge D5 is high, as A/B in the 2026-11-01 capture at positive duty (`logs/20261101-151253-d4-isr-duty30.sr`), assuming the motor wiring is unchanged.
+
