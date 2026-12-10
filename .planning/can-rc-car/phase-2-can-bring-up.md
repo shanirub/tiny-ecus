@@ -138,7 +138,7 @@ Wiring diagram (2026-11-05): [`docs/images/phase2-a-wiring.png`](../../docs/imag
    7. Plug back in: no restart; a new `DRIVE` works (re-armed by the gateway's 0 stream).
    8. Reset the gateway during `DRIVE`: as 6.
    9. Soak: 10 min of `DRIVE` cycles, 0 counter gaps, TEC/REC still 0.
-   10. E.5 stress check once more on the final build.
+   10. E.5 stress check once more on the final build. Runs on the current breadboard wiring (user, 2026-12-10): the encoder-line glitches may still show, so SAFE-03 may stay ⚠️; E.5 is repeated on the Phase 3 harness, where the wiring is rebuilt anyway.
    11. Bus-off: short CANH to CANL briefly (every bit reads recessive, so a transmitter's own bits fail); the `busoff` count goes up and traffic resumes by itself.
 3. Results in `progress.md`; tick the Phase 2 boxes in `task_plan.md`.
 

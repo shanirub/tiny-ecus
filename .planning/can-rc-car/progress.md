@@ -261,6 +261,7 @@
 ## Session: 2026-12-10 (PR #18 review)
 - CI green on PR #18 (4 firmware builds, host-tests, tools-tests); the user is reviewing it.
 - Talked through verification levels: unit and tools tests guard regressions in CI, while E's CAN arbitration (SAFE-02/04/05) is bench-only. The user approved a Phase 3 plan item (`task_plan.md`): move the wheel's CAN arbitration and the gateway's drive-end logic into pure components with host tests; no fake-driver test for `tiny_can`.
+- What's left in Phase 2: F only. User decisions: run F on the current wiring (SAFE-03 may stay ⚠️, E.5 repeated on the Phase 3 harness); the gateway heartbeat action moves to Phase 3. PulseView box ticked (frames decoded in the E bus check).
 
 ## Test Results
 | Test | Input | Expected | Actual | Status |
