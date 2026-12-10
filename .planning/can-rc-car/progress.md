@@ -258,6 +258,10 @@
 - E.5 stress check (user: "you can run the test"): wheel stress build (`WHEEL_CAN_ACCEPT_ALL`, filter open), `can_probe` with a 3000 frames/s `0x7FF` flood on the gateway board, `DUTY 80 10` three times (row below). `CANDIAG` gained `rx`/`rx_drop` to prove the flood reaches the wheel. Both boards back on their normal firmware afterwards, checked with `CANDIAG`/`CAN`/`WHEEL`. The analyzer part (ISR delay on GPIO1) wasn't done: the analyzer is clipped to the CAN lines.
 - Two observations, not acted on: (1) the gateway's log line is stamped 255 ms after the stall frame that triggers it. Frames use `esp_timer`, `ESP_LOG` uses `base + ticks` (`components/log/src/os/log_timestamp.c`, IDF 6.1: `base` = cycle-counter ms at the first call after the scheduler starts), so the two clocks likely differ by a constant; not proven. (2) Gateway `bus_errors` 5 → 11 during today's motor runs (5 in ≈ 74 h before), TEC/REC 0; possibly motor noise, unconfirmed.
 
+## Session: 2026-12-10 (PR #18 review)
+- CI green on PR #18 (4 firmware builds, host-tests, tools-tests); the user is reviewing it.
+- Talked through verification levels: unit and tools tests guard regressions in CI, while E's CAN arbitration (SAFE-02/04/05) is bench-only. The user approved a Phase 3 plan item (`task_plan.md`): move the wheel's CAN arbitration and the gateway's drive-end logic into pure components with host tests; no fake-driver test for `tiny_can`.
+
 ## Test Results
 | Test | Input | Expected | Actual | Status |
 |------|-------|----------|--------|--------|

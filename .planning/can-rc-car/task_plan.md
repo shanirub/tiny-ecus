@@ -74,6 +74,13 @@ Detail: [`phase-1-one-wheel-node.md`](phase-1-one-wheel-node.md)
 
 ### Phase 3: Protocol spec + four nodes
 - [ ] **Before starting:** Phase 0 F.1 (strip the 2-deck chassis) and F.5 (fit check, incl. pod space and middle gap, which confirm wiring option D for the harness), then F.6 (mount the 4 motors). Moved from Phase 0 on 2026-10-17
+- [ ] **Host tests for the CAN arbitration (user, 2026-12-10), first code item, before the four-node work touches `drive.c`; may also go right after Phase 2 F.** Today SAFE-02/04/05 are bench-only, so CI can't catch a regression in them.
+  1. Wheel: move the state machine behind `drive_can_setpoint()` (console priority, setpoint-timeout latch, STOP hold, re-arm on 0, clearing a CAN stall) out of `drive.c` into a pure component, the way `tiny_motor` is pure and `drive.c` is its hardware shell. Table-test every transition on the host, with mutants in `mutate.py`.
+  2. Gateway: the same for `can_link.c`'s status decoding and drive end (time, `STOP`, stall).
+  3. Optional: `can_node.c`'s `handle_frame` checks (ID, exact DLC, range → bad frame).
+  4. Not planned: `tiny_can` against a fake TWAI driver. It would test our guess of the driver bug, not the driver; the RX-wire pulls cover it.
+
+  Because this refactors bench-verified safety code, re-run E.3a/E.3b and the bus-loss check after it, and add the host tests to the SAFE rows in `docs/requirements.md`.
 - [ ] Phase 0 E.1 (moved 2026-10-17): flash the hello-world on every C3 and label the boards FL/FR/RL/RR/spare
 - [ ] Write the spec: message catalog, ID/priority allocation, node addressing, error and bus-off handling
 - [ ] Reconsider generated mutation testing (Mull, Dextool, universalmutator; see `test/README.md`) for the `protocol` packing code, alongside the hand-picked mutants in `mutate.py` (user request 2026-10-30)
