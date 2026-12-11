@@ -24,7 +24,7 @@ The breadboard node stays exactly as it is (user, 2026-12-10). It is the referen
 | Item | Qty | Use |
 |---|---|---|
 | ESP32-C3 Super Mini (spare, headers on) | 1 | the node's MCU |
-| DRV8833 module (spare) | 1 | motor driver; solder its header first if it has none |
+| DRV8833 module (spare) | 1 | motor driver, **no header** (user, 2026-12-11): each wire goes straight into its hole, one wire per hole |
 | CAN adapter, SN65HVD230 (spare) | 1 | CAN transceiver |
 | Motor cable from a second motor (the 6-wire cable that plugs into the motor's encoder board) | 1 | motor + encoder; see [open question 3](#open-questions) |
 | JST-XH 4-pin pigtail pairs | 3 | bus, debug-encoder, debug-CAN |
@@ -119,11 +119,11 @@ The green and blue 22 AWG wires match the cable's own colors for A and B, and th
 |---|---|---|---|
 | P1 | PSU + (via WAGO 221-413) | DRV VM | 20 AWG red |
 | P2 | PSU − (via WAGO 221-413) | DRV GND (right row, next to VM) | 20 AWG black. The motor's return current comes straight back here; it never flows through the logic grounds |
-| P3 | 470 µF + / − | DRV VM / that same GND pin | legs as short as possible; **stripe (−) to GND**; tape the body down |
-| P4 | 100 nF | DRV VM ↔ the same GND pin | next to the 470 µF |
+| P3 | 470 µF + / − | onto the P1 red / P2 black wires, about 5 mm above the board | the holes are taken by the wires, so solder the legs onto the bare wire ends just above the board, heat-shrink over each joint; **stripe (−) to the black wire**; tape the body down |
+| P4 | 100 nF | onto the same red / black wires, next to the 470 µF legs | same way |
 | P5 | DRV AO1 | cable outer red (motor `+`) | **copy the bench node**: check which AO pin its motor `+` goes to and do the same, or the speed controller sees the wrong sign |
 | P6 | DRV AO2 | cable black (motor `−`) | same check |
-| P7 | 100 nF | DRV AO1 ↔ AO2 | as on the bench |
+| P7 | 100 nF | across the two motor wires, just above the AO1/AO2 holes | as on the bench; legs soldered onto the wires, heat-shrink over |
 
 ### GND hub (WAGO 221-415, next to the C3)
 Its five ports: L7 (C3), L8 (DRV logic GND), L9 (adapter), E6 (encoder GND), D-ENC pin 1 (debug GND). The adapter GND pin carries L9 and the bus GND.
@@ -154,14 +154,14 @@ Not in this build (user, 2026-12-11: the parts aren't on hand). If the wiring al
 1. **Check the spare modules.** The DRV8833 and CAN adapter labels are already checked against the photos in `docs/images/` (see [Netlist](#netlist)); confirm that your spares look the same. There is no photo of the C3 Super Mini yet: find its GPIO and 3V3/GND/5V pins on its silkscreen. A photo of both sides of it would let me check them against this sheet.
 2. **Plan the motor connection.** Make sure the motor cable unplugs at the motor's encoder board, so the node can keep this cable. Decide where to cut off its Dupont ends ([open question 3](#open-questions)).
 3. **Lay the three modules out** on the bench as in [Layout](#layout) and cut every wire to length before soldering anything.
-4. **Solder the logic links L1–L9 and the GND hub.** Slide heat-shrink on before each joint. Solder near the base of each header pin so the tips stay free for clips.
+4. **Solder the logic links L1–L9 and the GND hub.** Slide heat-shrink on before each joint. On the C3 and the adapter, solder near the base of each header pin so the tips stay free for clips. On the DRV8833, push each wire through its hole from the labelled side and solder it on the other side.
 5. **Encoder:** split the motor cable, twist the encoder group and solder E1, E2, E5 and E6.
 6. **Motor power:** VM and GND (20 AWG), the 470 µF + 100 nF at the driver, the motor pair and the 100 nF across AO1/AO2 (P1–P7).
 7. **Connectors:** BUS, DBG-ENC and DBG-CAN. Insulate the BUS 5 V end. Add heat-shrink plus a dab of hot glue where each pigtail leaves a joint (strain relief).
 8. **Tape the modules down** with double-sided foam tape onto a scrap of acrylic or cardboard for the bench. The final mounting on the chassis comes with the chassis work. Foam tape peels off if a module needs rework.
 
 ## Checks before power (unpowered: USB, PSU and bus all unplugged)
-Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the leads read about 0.2 Ω). Probe the header pins, not the wire insulation.
+Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the leads read about 0.2 Ω). Probe the header pins or, on the DRV8833, the solder joints, never the wire insulation.
 
 | # | Probe | Expected | Why |
 |---|---|---|---|
@@ -177,7 +177,7 @@ Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the le
 | R10 | AO1 ↔ AO2, motor plugged in | ≈ 3–4 Ω | motor winding through the cable |
 | R11 | BUS pin 3 ↔ pin 4 (CANH↔CANL) | ≈ 120 Ω | the adapter's terminator |
 | R12 | BUS pin 1 (5 V) ↔ everything | OL | unconnected, as intended |
-| R13 | neighbouring pins on each module header | OL | no solder bridges |
+| R13 | neighbouring pins on each header, neighbouring holes on the DRV8833 | OL | no solder bridges |
 | R14 | look: the 470 µF stripe sits on GND | | polarity |
 
 ## Bench bring-up and tests
