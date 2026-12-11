@@ -1,6 +1,7 @@
 #include <stdbool.h>
 
-#include "console.h"
+#include "can_node.h"
+#include "commands.h"
 #include "drive.h"
 #include "driver/gpio.h"
 #include "encoder.h"
@@ -10,6 +11,7 @@
 #include "pins.h"
 #include "telemetry.h"
 #include "tiny_common.h"
+#include "tiny_console.h"
 
 #define BLINK_HALF_PERIOD_MS  500   // 1 Hz blink: the firmware is alive
 
@@ -43,7 +45,18 @@ void app_main(void)
     encoder_start();
     telemetry_start();
     drive_start();
-    console_start();
+    can_node_start();  // hands setpoints to the drive, so after it
+
+    // The C3's native USB port (/dev/ttyACM0); keeps GPIO20/21 (UART0) free.
+    const tiny_console_config_t console = {
+        .transport = TINY_CONSOLE_USB_SERIAL_JTAG,
+        .table = &wheel_commands,
+        .tx_buffer = 1024,  // telemetry at 100 Hz is ~3 kB/s (rows of ~30 bytes)
+        .rx_buffer = 256,
+        .stack = 4096,
+        .priority = 3,
+    };
+    ESP_ERROR_CHECK(tiny_console_start(&console));
 
     BaseType_t ok = xTaskCreate(led_task, "led", 2048, NULL, 1, NULL);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);

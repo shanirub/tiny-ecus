@@ -62,8 +62,10 @@ Short definitions; ask for more depth on any of them. Phase 1 terms (ISR, IRAM, 
 | D.6 | Docs for the frames | Tables + examples move to `components/tiny_proto/README.md`; a host test checks them against the DBC |
 | E.1 | Timeout mechanism | Reuse the timed speed run: each valid setpoint refreshes it with 10 periods (100 ms) |
 | E.2 | Setpoint 0, re-arm | 0 = stop (idle, coast). After a timeout, `fault_timeout` latches and non-zero setpoints are ignored until a 0 arrives |
-| E.3 | Console vs CAN | A local console run has priority until it ends or `STOP`; `STOP` from either side always stops |
-| E.4 | Interrupts | Encoder ISR at a higher level than TWAI; hardware filter accepts only `0x100` (+ the e-stop range) |
+| E.3 | Console vs CAN | A local console run has priority until it ends or the console's `STOP`: it ignores every CAN setpoint, 0 included (user, 2026-12-01: the gateway streams 0 whenever no `DRIVE` runs, so a 0 that stopped local runs would end each one within 20 ms). The console's `STOP` stops everything; the gateway's `STOP` (a 0 setpoint) stops CAN runs only |
+| E.4 | Interrupts | Encoder ISR at a higher level than TWAI; hardware filter accepts exactly `0x100` (mask `0x7FF`; user, 2026-12-01: one ID/mask pair can't also cover the e-stop range, which is widened in when the e-stop frame is designed) |
+| E.3a | Stall during a CAN drive | The gateway decodes the status frame; on `fault_stall` it ends the `DRIVE` (setpoint 0, `WHEEL` shows `drive_end=stall`, log line `wheel stalled: drive ended`). On the wheel a 0 setpoint clears a stall that tripped in a CAN run; a stall from a console run still needs the console's `STOP`. The motor restarts only on the next `DRIVE` (user, 2026-12-06; in Phase 3 this becomes "stick back to centre first") |
+| E.3b | After the console | A console run (`DUTY`, `SPEED`) or the console's `STOP` holds CAN runs off until a 0 setpoint arrives after it, so a `DRIVE` still streaming can't restart the wheel by itself when the console run ends or stops. An idle gateway streams 0, so then the hold clears within 20 ms. To hand a running `DRIVE` back: gateway `STOP`, then `DRIVE` (user, 2026-12-09, after the bench showed a timed-out `SPEED 30 2` restarted by the gateway's 50 rpm 21 ms later) |
 | E.5 | Encoder check under CAN | Stress test: `0x7FF` flood at ~3000 frames/s while the wheel runs at 80 % duty |
 | F.1 | Exit test | Scripted where possible (`tools/`), manual steps prompted by the script |
 | F.3 | Bus-off | Automatic recovery on both nodes, ~1 s between attempts, counted |
@@ -116,11 +118,11 @@ Wiring diagram (2026-11-05): [`docs/images/phase2-a-wiring.png`](../../docs/imag
 ### E. Wheel node on CAN (PR)
 1. Move the wheel node's console onto `tiny_console` (USB-Serial-JTAG transport). All Phase 1 commands keep working.
 2. `drive_speed()` gets a variant with the duration in control periods (or ms). Each valid setpoint (ID `0x100`, DLC 3) refreshes a speed run with 10 periods left; expiry ramps down as a `SPEED` run ending does.
-3. Rules (E.2, E.3): setpoint 0 = stop (idle). A run that expires on a missing setpoint sets `fault_timeout`, which latches; non-zero setpoints are ignored until a 0 arrives. A local console run has priority until it ends or `STOP`; `STOP` from either side stops at once.
+3. Rules (E.2, E.3): setpoint 0 = stop (idle). A run that expires on a missing setpoint sets `fault_timeout`, which latches; non-zero setpoints are ignored until a 0 arrives. A local console run has priority until it ends or the console's `STOP` and ignores all CAN setpoints meanwhile, 0 included; the console's `STOP` stops at once, the gateway's stops CAN runs. After a console run or `STOP`, non-zero CAN setpoints wait for a 0 (E.3b). A stall in a CAN run ends the gateway's `DRIVE`, and the 0 that follows clears it (E.3a).
 4. Status frame every 20 ms from the drive task's data (rpm, duty, mode, faults, counter, `setpoint_seen`).
-5. Interrupts (E.4): GPIO ISR service with `ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3` (encoder), TWAI `intr_priority = 1`; hardware filter for `0x100` plus the e-stop range. Keep the TWAI callback to copying the frame into the queue.
+5. Interrupts (E.4): GPIO ISR service with `ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3` (encoder), TWAI `intr_priority = 1`; hardware filter for exactly `0x100`. Keep the TWAI callback to copying the frame into the queue.
 6. Gateway: `DRIVE <rpm> [s]` streams setpoints every 20 ms for the run's time, then 0; when no `DRIVE` is active it streams 0 (this also re-arms the node). `STOP` sends 0 at once.
-7. E.5 stress check (test build: filter also accepts `0x7FF`): `can_probe` floods `0x7FF` at ~3000 frames/s while the wheel runs at 80 % duty with `PROBE ON`. Pass: encoder `invalid` stays 0; counts over a fixed number of wheel turns match a run without CAN; on the analyzer the encoder ISR is never delayed past the next edge. Fallbacks if it fails: 2× decoding; then an external counter or the ESP32-C6 (discussion in `task_plan.md`).
+7. E.5 stress check (done 2026-12-09, progress; pass on `invalid` and counts, analyzer part not done) (test build: filter also accepts `0x7FF`): `can_probe` floods `0x7FF` at ~3000 frames/s while the wheel runs at 80 % duty with `PROBE ON`. Pass: encoder `invalid` stays 0; counts over a fixed number of wheel turns match a run without CAN; on the analyzer the encoder ISR is never delayed past the next edge. Fallbacks if it fails: 2× decoding; then an external counter or the ESP32-C6 (discussion in `task_plan.md`).
 8. Console stack check (added 2026-11-28, PR #17 review): the wheel node's `STATUS` reports `console_stack_free=` (`uxTaskGetStackHighWaterMark(NULL)` in the handler, bytes on ESP-IDF), as the gateway's does since item C. On the bench, after every command has run once (`HELP`, `HELP <each>`, each command with valid, invalid and out-of-range arguments, a too-long line), read `STATUS`. Pass: at least 1024 bytes free of the 4096; record the number in `progress.md`.
 **Done when:** Phase 1 commands work on `tiny_console`; `DRIVE 50 5` from the gateway runs the wheel at ≈ 50 rpm with status frames showing it and `setpoint_seen` following; unplugging CANH/CANL mid-run stops the wheel (analyzer: last setpoint → PWM 0) with `fault_timeout` shown until a 0 setpoint re-arms; the E.5 check passes.
 
@@ -136,7 +138,7 @@ Wiring diagram (2026-11-05): [`docs/images/phase2-a-wiring.png`](../../docs/imag
    7. Plug back in: no restart; a new `DRIVE` works (re-armed by the gateway's 0 stream).
    8. Reset the gateway during `DRIVE`: as 6.
    9. Soak: 10 min of `DRIVE` cycles, 0 counter gaps, TEC/REC still 0.
-   10. E.5 stress check once more on the final build.
+   10. E.5 stress check once more on the final build. Runs on the current breadboard wiring (user, 2026-12-10): the encoder-line glitches may still show, so SAFE-03 may stay ⚠️; E.5 is repeated on the Phase 3 harness, where the wiring is rebuilt anyway.
    11. Bus-off: short CANH to CANL briefly (every bit reads recessive, so a transmitter's own bits fail); the `busoff` count goes up and traffic resumes by itself.
 3. Results in `progress.md`; tick the Phase 2 boxes in `task_plan.md`.
 

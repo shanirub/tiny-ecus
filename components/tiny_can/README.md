@@ -20,8 +20,10 @@ classDiagram
         -twai_node_handle_t s_node
         -tx_slot_t s_slots[n]
         -QueueHandle_t s_free_slots
+        -SemaphoreHandle_t s_send_lock
         -QueueHandle_t s_rx
         -TaskHandle_t s_recover_task
+        -twai_error_state_t s_state
         -uint32_t counters
         +tiny_can_start(cfg) esp_err_t
         +tiny_can_send(id, data, len, timeout_ms) esp_err_t
@@ -32,6 +34,7 @@ classDiagram
         -on_rx_done() ISR
         -on_state_change() ISR
         -recover_task() task
+        -reclaim_slots()
     }
     class tiny_can_config_t {
         <<struct>>
@@ -63,6 +66,11 @@ classDiagram
         +uint32_t rx_dropped
         +uint32_t bus_errors
         +uint32_t bus_off
+        +uint8_t free_slots
+        +uint8_t drv_tx_free
+        +tiny_can_state_t last_recovery
+        +uint32_t recoveries
+        +uint32_t reclaimed
     }
     class tiny_can_state_t {
         <<enumeration>>
@@ -81,6 +89,7 @@ classDiagram
         +twai_node_transmit()
         +twai_node_receive_from_isr()
         +twai_node_recover()
+        +twai_node_transmit_wait_all_done()
         +twai_node_get_info()
     }
     tiny_can ..> tiny_can_config_t : start() reads once
@@ -103,7 +112,7 @@ classDiagram
 
 ## Sending a frame
 
-`tiny_can_send()` returns as soon as the driver has queued the frame. The frame goes on the bus later, and the TX-done interrupt hands its slot back.
+`tiny_can_send()` returns as soon as the driver has queued the frame. The frame goes on the bus later, and the TX-done interrupt hands its slot back. While the node is bus-off it returns `ESP_ERR_INVALID_STATE` at once, without calling the driver (which would log an error line for each refused frame). The send lock is held only while a slot is lent to the driver; the recovery task takes it to free the slots after a bus-off (below).
 
 ```mermaid
 sequenceDiagram
@@ -124,12 +133,14 @@ sequenceDiagram
     end
 
     App->>TC: tiny_can_send(id, data, len, timeout_ms)
-    TC->>Pool: xQueueReceive(idx, timeout_ms)
+    TC->>TC: take s_send_lock (same timeout)
+    TC->>Pool: xQueueReceive(idx, rest of timeout)
     alt a slot is free in time
         Pool-->>TC: idx
         TC->>TC: copy id, len, data into s_slots[idx]
         TC->>Drv: twai_node_transmit(&slot.frame, 0)
         Drv-->>TC: ESP_OK, queued
+        TC->>TC: give s_send_lock
         TC-->>App: ESP_OK
         Note over App,TC: the frame is queued, not sent yet
         Drv->>Bus: frame out when the bus is idle
@@ -137,7 +148,7 @@ sequenceDiagram
         Bus->>ISR: TX done
         ISR->>ISR: tx_ok++ (or tx_failed++)
         ISR->>Pool: xQueueSendFromISR(idx)
-    else no slot free in time
+    else no lock or no slot free in time
         TC-->>App: ESP_ERR_TIMEOUT, tx_rejected++
     end
 ```
@@ -204,7 +215,7 @@ stateDiagram-v2
 
 A node that is the only one on the bus gets no ACKs and stops at a TEC of about 127, just short of passive: ACK errors alone don't push a node past passive. Bus-off needs real bus errors, such as a short or a wrong bitrate.
 
-Bus-off is the one state the node doesn't leave by itself. `tiny_can` starts the recovery from a task, because the driver call isn't allowed in an interrupt:
+Bus-off is the one state the node doesn't leave by itself. `tiny_can` starts the recovery from a task, because the driver call isn't allowed in an interrupt. After the node is back, the same task frees the TX slots: on the C3, IDF 6.1 drops the frame that the bus-off aborted without calling `on_tx_done`, so its slot would stay lent forever, and after 5 bus-offs the wheel node had none left and stopped sending (findings, 2026-12-09). The classic ESP32 reports that frame as failed, so there nothing needs freeing.
 
 ```mermaid
 sequenceDiagram
@@ -224,16 +235,20 @@ sequenceDiagram
     end
 
     Bus->>ISR: state change to BUS_OFF (TEC ≥ 256)
-    ISR->>ISR: bus_off++
-    ISR->>R: vTaskNotifyGiveFromISR
-    App->>Drv: tiny_can_send() while bus-off
-    Drv-->>App: ESP_ERR_INVALID_STATE, tx_rejected++
+    ISR->>ISR: bus_off++, frame on the wire dropped (C3)
+    ISR->>R: notify BUS_OFF
+    App->>App: tiny_can_send() while bus-off: ESP_ERR_INVALID_STATE, tx_rejected++
     R->>R: vTaskDelay(1000 ms)
     R->>Drv: twai_node_recover()
     Note over Drv: also resets the driver's bus error count, so stats.bus_errors restarts at 0
     Drv->>Bus: start recovery
     Note over Bus: waits for 128 × 11 recessive bits, about 2.8 ms on a quiet bus at 500 kbit/s
     Bus->>ISR: state change to ERROR_ACTIVE
-    Drv->>Bus: frames queued before bus-off are sent now
-    Note over ISR,App: TEC and REC are 0 again and sending works
+    ISR->>R: notify RECOVERED, recoveries++
+    Drv->>Bus: frames still queued are sent now
+    R->>R: take s_send_lock
+    R->>Drv: twai_node_transmit_wait_all_done(50 ms)
+    Drv-->>R: idle: no slot can be lent now
+    R->>R: free every slot, reclaimed += missing ones, give s_send_lock
+    Note over ISR,App: TEC and REC are 0 again, all slots free, sending works
 ```

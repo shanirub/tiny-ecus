@@ -114,9 +114,13 @@ def test_enter_sends_the_command_and_up_recalls_it(node):
 def test_escape_sends_stop_even_while_typing(node):
     async def scenario(app, pilot):
         await pilot.press(*"SPEED 9")
+        before = len(node.port.sent())
         await pilot.press("escape")
         await pilot.pause(0.1)
-        assert node.port.sent()[-1] == "STOP"
+        # The background polls (CAN every 0.5 s) may follow the STOP.
+        after = node.port.sent()[before:]
+        assert "STOP" in after
+        assert not any(c.startswith("SPEED") for c in after)
     run(node, scenario)
 
 
@@ -156,3 +160,71 @@ def test_speed_limits():
     assert live.speed_limits([0, 60, 80]) == (-10, 100)
     assert live.speed_limits([0, 105]) == (-10, 115)
     assert live.speed_limits([-60, 0]) == (-100, 100)
+
+
+def can_reply(sp, tx_ok, tx_rej=0, state="active", run="can"):
+    return (f"OK state={state} tec=0 rec=0 sp={sp} seen=1 bad=0 ign=0 run={run} timeout=0 hold=0"
+            f" tx_ok={tx_ok} tx_rej={tx_rej} rx_drop=0 bus_off=2\n")
+
+
+CANDIAG = ("OK state=active tx_ok=500 tx_failed=0 tx_rej=0 free_slots=5 drv_tx_free=4"
+           " bus_off=2 recoveries=2 last_recovery=active reclaimed=2\n")
+
+
+def test_can_polls_stay_out_of_console_and_fill_the_can_line(node):
+    async def scenario(app, pilot):
+        sent = node.port.sent()
+        assert "CAN" in sent and "CANDIAG" in sent
+        node.port.push(can_reply(100, 100) + CANDIAG)
+        await pilot.pause(0.6)
+        node.port.push(can_reply(125, 125))
+        await pilot.pause(0.3)
+        assert "state=" not in console(app)
+        line = text(app, "#can")
+        assert "CAN active" in line
+        assert "free slots 5" in line
+        assert "bus-offs 2 (reclaimed 2)" in line
+        assert "run by can" in line
+        assert "setpoints in" in line and "/s" in line
+        assert "─" in text(app, "#can_plot")
+        # A CAN the user asks for is shown. The fake node doesn't answer the
+        # polls, so they pile up; a real node answers each one.
+        await pilot.press(*"CAN", "enter")
+        app.hidden["CAN"] = 0
+        node.port.push(can_reply(130, 130))
+        await pilot.pause(0.3)
+        assert "<<< OK state=active" in console(app)
+    run(node, scenario)
+
+
+def test_can_rates_come_from_counter_changes(node):
+    app = live.LiveApp(live.Link("/dev/fake", opener=node.open))
+    app.add_can_sample({"sp": "0", "tx_ok": "0", "tx_rej": "0"})
+    app.can_last = (app.can_last[0] - 0.5, *app.can_last[1:])  # as if polled 0.5 s ago
+    app.add_can_sample({"sp": "25", "tx_ok": "25", "tx_rej": "5"})
+    _, sp, tx, rej = app.can_rates[-1]
+    assert 45 < sp < 55 and 45 < tx < 55 and 5 < rej < 15
+    # Counters that go back (node reset) give no rate.
+    app.add_can_sample({"sp": "3", "tx_ok": "3", "tx_rej": "0"})
+    assert len(app.can_rates) == 1
+
+
+def test_bus_off_turns_the_can_line_red(node):
+    async def scenario(app, pilot):
+        node.port.push(can_reply(10, 10, state="bus-off"))
+        await pilot.pause(0.3)
+        assert app.query_one("#can").has_class("busoff")
+        assert "CAN bus-off" in text(app, "#can")
+    run(node, scenario)
+
+
+def test_firmware_without_can_commands_is_left_alone(node):
+    async def scenario(app, pilot):
+        node.port.push("ERR unknown command 'CAN'\nERR unknown command 'CANDIAG'\n")
+        await pilot.pause(0.8)
+        assert "unknown command" not in console(app)
+        assert "no CAN command" in text(app, "#can")
+        before = node.port.sent().count("CAN")
+        await pilot.pause(0.8)
+        assert node.port.sent().count("CAN") == before  # no more polls
+    run(node, scenario)

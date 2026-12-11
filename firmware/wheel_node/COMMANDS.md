@@ -2,7 +2,7 @@
 
 How to drive the motor and read the encoder from a PC over the USB cable. What happens inside the firmware for each command is in `README.md`; this page is about using them.
 
-Every example below is real: it was sent to the bench node on 2026-11-01 and the reply is copied as it came back. Most come from the firmware of PR #8; `SPEED`, `SET`, `GAINS` and the `ENC` direction example come from the item E firmware, which flipped the encoder sign (positive duty now counts up). The two `SET` rejections with "at most 3 decimals" are from 2026-11-03, after the decimals limit was added in the PR #9 review.
+Every example below is real: it was sent to the bench node on 2026-11-01 and the reply is copied as it came back. Most come from the firmware of PR #8; `SPEED`, `SET`, `GAINS` and the `ENC` direction example come from the item E firmware, which flipped the encoder sign (positive duty now counts up). The two `SET` rejections with "at most 3 decimals" are from 2026-11-03, after the decimals limit was added in the PR #9 review. `HELP`, `STATUS`, `CAN` and `CANDIAG` are from 2026-12-09 (Phase 2 item E, the node on CAN).
 
 ## Sending commands
 
@@ -30,6 +30,9 @@ Bench supply: 7.4 V, current limit 1.5 A, wheel free to turn. The firmware adds 
 - **Slew ramp:** the duty changes gradually, never in one jump, including reversals.
 - **Stall trip:** if the duty is 30 % or more and the encoder sees almost no movement for 300 ms, the driver switches off and stays off (`drive=stall`) until `STOP`. Every new `DUTY` or `SPEED` is refused until then.
 - **`STOP` always works** and switches the driver off at once.
+- **Runs over CAN** (the gateway's `DRIVE`, see [the gateway's commands](../gateway/README.md)) are `SPEED` runs with the same limits, plus a fail-safe: each setpoint frame keeps the run going for 100 ms, so if the frames stop (cable out, gateway reset) the wheel ramps to a stop and latches `timeout=1`. Non-zero setpoints are then ignored until a 0 setpoint arrives; an idle gateway sends 0, so that clears by itself once the frames are back.
+- **A stall in a CAN run** ends it like any stall; the gateway sees it in the status frame and ends its `DRIVE`. There, a 0 setpoint clears the stall (no `STOP` needed); a stall from a console run still needs the console's `STOP`.
+- **The console comes first:** while a `DUTY` or `SPEED` run started here is going, every CAN setpoint is ignored, 0 included. After a console run ends, and after the console's `STOP`, CAN runs stay held off until a 0 setpoint arrives, so a `DRIVE` still streaming can't restart the wheel by itself. To hand the wheel back to a running `DRIVE`: the gateway's `STOP`, then `DRIVE` again.
 
 These apply to `SPEED` runs too: the speed controller only chooses the duty, so it can't go past the cap, and a blocked wheel trips the stall check. A wheel that is slowed but still turning doesn't trip it; the controller then raises the duty up to the cap, and only the run's time limit ends it.
 
@@ -41,29 +44,30 @@ When a script runs the motor, it should check for a stall and send `STOP` itself
 
 ```
 >>> HELP
-<<< OK HELP STATUS TELEM ENC DUTY SPEED SET GAINS STOP DECAY PROBE
+<<< OK HELP STATUS CAN CANDIAG TELEM ENC DUTY SPEED SET GAINS STOP DECAY PROBE
 >>> HELP DUTY
 <<< OK DUTY <-100..100> [seconds]: open-loop run at a duty % (cap 80), default 5 s, max 30, then ramps to a stop
 ```
 
 ### STATUS
 
-`STATUS: uptime, firmware version, free heap, telemetry state and drops, drive mode, duty %, decay, probe`
+`STATUS: uptime, firmware version, free heap, telemetry state and drops, drive mode, duty %, decay, probe, least free console stack since boot (bytes)`
 
 ```
 >>> STATUS
-<<< OK up_ms=11448805 ver=eb7d80c-dirty heap=317844 telem=off drops=0 drive=idle duty=0 decay=slow probe=off
+<<< OK up_ms=1760081 ver=v0.2-one-wheel-node-24-g9d507b4 heap=306600 telem=off drops=0 drive=idle duty=0 decay=slow probe=off console_stack_free=2972
 ```
 
 | Field | Meaning |
 |---|---|
 | `up_ms` | time since boot, ms |
-| `ver` | the git commit the firmware was built from; `-dirty` means the working tree had uncommitted changes then |
+| `ver` | the git version the firmware was built from (last tag, commits since, commit); `-dirty` means the working tree had uncommitted changes then |
 | `heap` | free memory, bytes; it should stay steady |
 | `telem`, `drops` | telemetry on/off, and rows lost because the USB port was too slow (should be 0) |
 | `drive` | `idle`, `run` (a `DUTY` or `SPEED` run) or `stall` (stall trip latched, `STOP` clears it) |
 | `duty` | output duty now, % (during a ramp it's between the start and the target) |
 | `decay`, `probe` | see `DECAY` and `PROBE` below |
+| `console_stack_free` | the least free stack the console task has had since boot, bytes; a check that its stack is big enough (it should stay well above 0) |
 
 After a stall trip in fast decay:
 
@@ -243,6 +247,56 @@ Slow decay is the default and the one measured to work well: the speed follows t
 ```
 
 Measurement only; off at boot. Connect the analyzer as D0 = encoder A, D1 = encoder B, D2 = GPIO1, GND to the C3's GND. How to read the capture: `README.md` (Interrupt probe).
+
+### CAN: the node on the bus
+
+`CAN: CAN state, TEC/REC, setpoints: received, last counter, bad, ignored; who runs the wheel, timeout latch, STOP hold, frames sent/rejected, RX drops, bus-offs`
+
+```
+>>> CAN
+<<< OK state=active tec=0 rec=0 sp=86604 seen=236 bad=0 ign=0 run=none timeout=0 hold=0 tx_ok=86509 tx_rej=1474 rx_drop=0 bus_off=24
+```
+
+| Field | Meaning |
+|---|---|
+| `state`, `tec`, `rec` | the node's CAN error state and its transmit and receive error counters (`CANDIAG` explains the states) |
+| `sp` | setpoint frames received since boot (50 a second from a running gateway, also while it sends 0) |
+| `seen` | the counter of the last setpoint frame (0..255); the wheel sends it back in its status frame, so the gateway can see each frame arrive |
+| `bad` | setpoint frames that couldn't be decoded |
+| `ign` | setpoints ignored: non-zero ones while the timeout latch, the console hold or a CAN-run stall is on, and all of them during a console run |
+| `run` | who runs the wheel now: `can`, `local` (a console `DUTY`/`SPEED` run) or `none` |
+| `timeout` | 1 after the setpoint frames stopped during a CAN run; a 0 setpoint clears it |
+| `hold` | 1 after a console run or the console's `STOP`, until a 0 setpoint arrives |
+| `tx_ok`, `tx_rej` | status frames sent; sends refused (bus-off, or no free slot) |
+| `rx_drop` | frames lost because the receive queue was full (should be 0) |
+| `bus_off` | times the node went bus-off since boot |
+
+The node sends its status frame (mode, rpm, duty, faults, `seen`) every 20 ms whether or not it runs. The counters above are since boot; these come from a bench session with several CAN wire pulls (24 bus-offs).
+
+### CANDIAG: CAN sending, in detail
+
+`CANDIAG: CAN TX diagnostics: frames sent/failed/rejected, free TX slots, free driver queue places, frames received/dropped, bus-offs, recoveries and the state the last one went to, slots reclaimed after bus-offs`
+
+```
+>>> CANDIAG
+<<< OK state=active tx_ok=158 tx_failed=0 tx_rej=0 free_slots=5 drv_tx_free=4 rx=174 rx_drop=0 bus_off=0 recoveries=0 last_recovery=active reclaimed=0
+```
+
+The node sends each frame in two steps. `tiny_can` copies it into one of its own TX slots (5 on the wheel node), because the ESP-IDF driver keeps only a pointer to the frame, not a copy. Then it hands that pointer to the driver's queue (4 places), where it waits while the controller sends the frame before it. The driver gives the slot back when the frame is done.
+
+| Field | Meaning |
+|---|---|
+| `state` | `active` (normal), `warning`, `passive` (many errors; the node stays quieter about them) or `bus-off` (the node has disconnected itself after too many failed sends; it rejoins by itself about 1 s later) |
+| `tx_ok`, `tx_failed` | frames sent and acknowledged; frames the controller gave up on |
+| `tx_rej` | sends refused before reaching the bus: no free slot, or bus-off |
+| `free_slots` | `tiny_can` TX slots not lent to the driver: 4 or 5 normally (one may be on the wire), 0 means the node can't send |
+| `drv_tx_free` | free places in the driver's queue: 4 normally |
+| `rx`, `rx_drop` | frames received through the hardware filter (normally only the setpoints, 50 a second), and frames lost because the receive queue was full (should be 0) |
+| `bus_off`, `recoveries` | times the node went bus-off, and times it came back |
+| `last_recovery` | the state the node went to when it last came back |
+| `reclaimed` | slots freed after a bus-off: on the C3 the driver drops the frame a bus-off aborted without handing its slot back, so `tiny_can` frees the slots once the driver is idle again. Before that fix the node stopped sending after 5 bus-offs (findings, 2026-12-09) |
+
+Read together: `reclaimed` should rise with `bus_off`, and `free_slots` should be back at 4–5 shortly after each recovery. Low `free_slots` while `drv_tx_free` is 4 would mean a slot leak again; `drv_tx_free` at 0 would mean the driver stopped sending.
 
 ## A typical bench session
 

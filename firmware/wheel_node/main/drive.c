@@ -18,6 +18,9 @@
 // 48 counts per motor turn x 1:90 gearbox. C.3 measured 4386 by hand; the
 // nominal value is kept (decided 2026-10-29).
 #define COUNTS_PER_TURN  4320
+// A CAN setpoint keeps the run going for this many periods (E.1): 100 ms, five
+// setpoint periods, so a few lost frames don't stop the wheel.
+#define CAN_RUN_STEPS    10
 
 // LEDC: 20 kHz (above hearing), 10-bit duty. Duty 1 << 10 is constantly high.
 #define PWM_FREQ_HZ      20000
@@ -63,6 +66,11 @@ static tiny_pi_t s_pi;
 static bool s_speed_run;   // the run in progress is a SPEED run
 static float s_setpoint;   // its wanted speed, rpm
 static uint32_t s_cmd_seq; // bumped by every command that changes the run
+static bool s_can_run;     // the run in progress was started by CAN setpoints, not the console
+static bool s_fault_timeout;  // a CAN run ran out of setpoints; latched until a 0 setpoint
+static bool s_can_hold;       // the console started a run or sent STOP; CAN runs wait for a 0 setpoint
+static bool s_stall_can;      // the latched stall tripped in a CAN run, so a 0 setpoint clears it
+static int32_t s_rpm_milli;   // last measured speed, for the status frame
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static void set_pins(uint32_t in1, uint32_t in2)
@@ -144,11 +152,24 @@ static void drive_task(void *arg)
             s_pi = pi;
             tiny_motor_set_target(&s_motor, &s_cfg, target);
         }
+        uint32_t steps_before = s_motor.steps_left;
         int32_t duty = tiny_motor_step(&s_motor, &s_cfg, counts);
         tiny_motor_mode_t mode = s_motor.mode;
+        // A CAN run whose timer ran out here got no setpoint for CAN_RUN_STEPS
+        // periods: the gateway or the bus is gone (E.2). It ramps down like any
+        // run's end; the latch keeps further setpoints out until a 0 arrives.
+        // A stall also zeroes steps_left, but leaves the mode at FAULT.
+        if (s_can_run && steps_before > 0 && s_motor.steps_left == 0 && mode == TINY_MOTOR_RUN) {
+            s_fault_timeout = true;
+        }
+        if (mode == TINY_MOTOR_FAULT && s_can_run) {
+            s_stall_can = true;
+        }
         if (mode != TINY_MOTOR_RUN) {
             s_speed_run = false;
+            s_can_run = false;
         }
+        s_rpm_milli = rpm_milli;
         telem_mode_t tmode = mode == TINY_MOTOR_FAULT ? TELEM_MODE_STALL
                            : mode == TINY_MOTOR_IDLE  ? TELEM_MODE_IDLE
                            : s_speed_run              ? TELEM_MODE_SPEED
@@ -219,6 +240,8 @@ bool drive_run(int32_t duty_pct, uint32_t seconds, int32_t *run_pct)
     bool ok = tiny_motor_run(&s_motor, &s_cfg, duty_pct * 10, seconds * (1000 / PERIOD_MS));
     if (ok) {
         s_speed_run = false;
+        s_can_run = false;  // the console takes over a CAN run (E.3)
+        s_can_hold = true;  // and CAN waits for a 0 after it ends (E.3b)
         s_cmd_seq++;
     }
     *run_pct = s_motor.target / 10;
@@ -226,21 +249,15 @@ bool drive_run(int32_t duty_pct, uint32_t seconds, int32_t *run_pct)
     return ok;
 }
 
-bool drive_speed(int32_t rpm, uint32_t seconds)
+// Start a speed run, or change the one going: setpoint and timer, keeping the
+// controller state. Called with s_lock held; `start` is the feedforward duty
+// for `setpoint`, computed by the caller outside the lock.
+static bool start_speed_locked(float setpoint, int32_t start, uint32_t steps)
 {
-    // The feedforward in floats, outside the lock, from a copy of the gains.
-    portENTER_CRITICAL(&s_lock);
-    tiny_pi_cfg_t pi_cfg = s_pi_cfg;
-    portEXIT_CRITICAL(&s_lock);
-    float setpoint = (float)rpm;
-    int32_t start = (int32_t)tiny_pi_feedforward(&pi_cfg, setpoint);
-
-    portENTER_CRITICAL(&s_lock);
     // A new speed run starts with a clear integral; a new setpoint during one
     // keeps it, so the duty doesn't jump.
     bool fresh = !(s_speed_run && s_motor.mode == TINY_MOTOR_RUN);
-    bool ok = tiny_motor_run(&s_motor, &s_cfg, fresh ? start : s_motor.target,
-                             seconds * (1000 / PERIOD_MS));
+    bool ok = tiny_motor_run(&s_motor, &s_cfg, fresh ? start : s_motor.target, steps);
     if (ok) {
         if (fresh) {
             tiny_pi_reset(&s_pi);
@@ -249,8 +266,84 @@ bool drive_speed(int32_t rpm, uint32_t seconds)
         s_setpoint = setpoint;
         s_cmd_seq++;
     }
+    return ok;
+}
+
+// The feedforward in floats, outside the lock, from a copy of the gains.
+static int32_t feedforward(float setpoint)
+{
+    portENTER_CRITICAL(&s_lock);
+    tiny_pi_cfg_t pi_cfg = s_pi_cfg;
+    portEXIT_CRITICAL(&s_lock);
+    return (int32_t)tiny_pi_feedforward(&pi_cfg, setpoint);
+}
+
+bool drive_speed(int32_t rpm, uint32_t seconds)
+{
+    float setpoint = (float)rpm;
+    int32_t start = feedforward(setpoint);
+    portENTER_CRITICAL(&s_lock);
+    bool ok = start_speed_locked(setpoint, start, seconds * (1000 / PERIOD_MS));
+    if (ok) {
+        s_can_run = false;  // the console takes over a CAN run (E.3)
+        s_can_hold = true;  // and CAN waits for a 0 after it ends (E.3b)
+    }
     portEXIT_CRITICAL(&s_lock);
     return ok;
+}
+
+drive_can_result_t drive_can_setpoint(int32_t rpm_deci)
+{
+    float setpoint = rpm_deci / 10.0f;
+    int32_t start = rpm_deci != 0 ? feedforward(setpoint) : 0;
+
+    drive_can_result_t r;
+    portENTER_CRITICAL(&s_lock);
+    bool running = s_motor.mode == TINY_MOTOR_RUN;
+    if (running && !s_can_run) {
+        // A console run has priority, 0 included (E.3). Its hold stays set,
+        // so a DRIVE still streaming can't restart the wheel when it ends;
+        // the gateway idles at 0, which clears the hold within 20 ms (E.3b).
+        r = DRIVE_CAN_LOCAL;
+    } else if (rpm_deci == 0) {
+        // Stop a CAN run at once and re-arm. That clears a stall from a CAN
+        // run too: the gateway ends its drive when it sees the stall, and the
+        // motor restarts only on its next DRIVE (decided 2026-12-06). A stall
+        // from a console run stays until the console's STOP.
+        if (running || s_stall_can) {
+            tiny_motor_stop(&s_motor);
+            s_speed_run = false;
+            s_can_run = false;
+            s_stall_can = false;
+            s_cmd_seq++;
+        }
+        s_fault_timeout = false;
+        s_can_hold = false;
+        r = DRIVE_CAN_OK;
+    } else if (s_fault_timeout) {
+        r = DRIVE_CAN_TIMEOUT;
+    } else if (s_can_hold) {
+        r = DRIVE_CAN_HELD;
+    } else if (!start_speed_locked(setpoint, start, CAN_RUN_STEPS)) {
+        r = DRIVE_CAN_STALL;
+    } else {
+        s_can_run = true;
+        r = DRIVE_CAN_OK;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return r;
+}
+
+void drive_snapshot(drive_snapshot_t *out)
+{
+    portENTER_CRITICAL(&s_lock);
+    out->mode = s_motor.mode;
+    out->duty_permille = s_motor.duty;
+    out->rpm_milli = s_rpm_milli;
+    out->fault_timeout = s_fault_timeout;
+    out->can_run = s_can_run;
+    out->can_hold = s_can_hold;
+    portEXIT_CRITICAL(&s_lock);
 }
 
 void drive_stop(void)
@@ -258,6 +351,11 @@ void drive_stop(void)
     portENTER_CRITICAL(&s_lock);
     tiny_motor_stop(&s_motor);
     s_speed_run = false;
+    s_can_run = false;
+    s_stall_can = false;
+    // Without this, a gateway still streaming DRIVE setpoints would start the
+    // wheel again 20 ms later (E.3b, user 2026-12-09).
+    s_can_hold = true;
     s_cmd_seq++;
     portEXIT_CRITICAL(&s_lock);
 }

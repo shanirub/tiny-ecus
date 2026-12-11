@@ -29,7 +29,12 @@
 // LED in Phase 4. No pull at reset; driven only while the probe is on.
 #define ISR_PROBE_GPIO    GPIO_NUM_1
 
+// CAN, to the SN65HVD230 adapter's TX (CTX) and RX (CRX) pins (Phase 2 pin
+// map). No pull at reset; the B.4 boot capture showed TX recessive through a
+// reset without a pull-up (2026-11-05).
+#define CAN_TX_GPIO       GPIO_NUM_4
+#define CAN_RX_GPIO       GPIO_NUM_3
+
 // Reserved, not defined until their code exists:
-//   GPIO3 / 4  CAN TX / RX (Phase 2)
 //   GPIO0      battery ADC (Phase 5)
 //   GPIO1      corner LED (Phase 4); the probe above until then

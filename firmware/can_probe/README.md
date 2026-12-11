@@ -23,6 +23,8 @@ idf.py -B build-$t -D SDKCONFIG=build-$t/sdkconfig -D IDF_TARGET=$t build
 idf.py -B build-$t -p /dev/ttyACM0 flash
 ```
 
+**Flood build (E.5):** `-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.flood"` with `build-esp32-flood` sends 3000 frames/s on `0x7FF`. It goes on the gateway board, against the wheel node's stress build (`firmware/wheel_node/README.md`, Stress test build).
+
 **Self-test build:** add `-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.selftest"` and use `build-$t-selftest` as the directory. In self-test mode a frame needs no acknowledgement and the node receives its own frames, so one node can be checked with nothing else on the bus.
 
 Kconfig options (`idf.py -B build-$t menuconfig`, menu `can_probe`):

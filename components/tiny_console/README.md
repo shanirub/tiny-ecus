@@ -19,7 +19,7 @@ Colours, as in the `tiny_can` diagrams: green is hardware, purple the ESP-IDF dr
 
 `tiny_line` and `tiny_cmd` have no ESP-IDF includes, so `test/host` unit-tests them on the PC. `tiny_console` is the thin part that touches the chip.
 
-The wheel node still has its own copy of the console task in `firmware/wheel_node/main/console.c`; Phase 2 item E moves it onto `tiny_console` with the USB-Serial-JTAG transport.
+Both apps use it: the gateway on UART0 (`firmware/gateway/main/commands.c`), the wheel node on USB-Serial-JTAG (`firmware/wheel_node/main/commands.c`, since Phase 2 item E).
 
 ## How the parts fit
 
@@ -216,4 +216,4 @@ Output goes to the driver one byte per call (`uart_write_bytes(fd, &c, 1)` insid
 
 ## Stack use
 
-The reply and the handler's detail text are both 192-byte buffers on the console task's stack, and `snprintf` in a handler needs on the order of 1 KB more. The console tasks get 4096 bytes. The gateway's `STATUS` reports `console_stack_free=`, the least free stack the console task has had since boot; the wheel node gets the same in Phase 2 item E.
+The reply and the handler's detail text are both 192-byte buffers on the console task's stack, and `snprintf` in a handler needs on the order of 1 KB more. The console tasks get 4096 bytes. Both apps' `STATUS` report `console_stack_free=`, the least free stack the console task has had since boot.

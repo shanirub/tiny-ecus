@@ -5,3 +5,5 @@ PyQt6==6.11.0
 # live.py: terminal UI and its plot
 textual==8.2.8
 plotext==6.1.0
+# canwatch.py: decodes frames with the DBC
+cantools==45.1.2

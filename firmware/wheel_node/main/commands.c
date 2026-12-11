@@ -1,24 +1,18 @@
-#include "console.h"
+#include "commands.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 
-#include "driver/usb_serial_jtag.h"
-#include "driver/usb_serial_jtag_vfs.h"
+#include "can_node.h"
 #include "drive.h"
 #include "encoder.h"
 #include "esp_app_desc.h"
-#include "esp_check.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "telemetry.h"
-#include "tiny_cmd.h"
-
-#define CONSOLE_STACK     4096
-#define CONSOLE_PRIORITY  3
-#define USJ_TX_BUFFER     1024  // telemetry at 100 Hz is ~3 kB/s (rows of ~30 bytes)
-#define USJ_RX_BUFFER     256
+#include "tiny_can.h"
 
 static const char *mode_name(tiny_motor_mode_t mode)
 {
@@ -38,14 +32,52 @@ static bool cmd_status(int argc, char *argv[], char *reply, size_t size)
     int32_t duty;
     tiny_motor_decay_t decay;
     drive_status(&mode, &duty, &decay);
-    snprintf(reply, size, "up_ms=%llu ver=%s heap=%lu telem=%s drops=%lu drive=%s duty=%ld decay=%s probe=%s",
+    // Handlers run in the console task, so NULL is that task: the least free stack
+    // it has had since boot, in bytes on ESP-IDF (FreeRTOS counts in words elsewhere).
+    unsigned stack_free = (unsigned)uxTaskGetStackHighWaterMark(NULL);
+    snprintf(reply, size, "up_ms=%llu ver=%s heap=%lu telem=%s drops=%lu drive=%s duty=%ld decay=%s probe=%s"
+             " console_stack_free=%u",
              (unsigned long long)(esp_timer_get_time() / 1000),
              esp_app_get_description()->version,
              (unsigned long)esp_get_free_heap_size(),
              telemetry_enabled() ? "on" : "off",
              (unsigned long)telemetry_dropped(),
              mode_name(mode), (long)duty, decay_name(decay),
-             encoder_probe() ? "on" : "off");
+             encoder_probe() ? "on" : "off", stack_free);
+    return true;
+}
+
+static bool cmd_can(int argc, char *argv[], char *reply, size_t size)
+{
+    (void)argc;
+    (void)argv;
+    tiny_can_stats_t st;
+    tiny_can_get_stats(&st);
+    can_node_stats_t cn;
+    can_node_get_stats(&cn);
+    drive_snapshot_t d;
+    drive_snapshot(&d);
+    // Worst case 186 characters (TEC/REC and counters at their type maximum), within the 187 a reply can carry.
+    snprintf(reply, size,
+             "state=%s tec=%u rec=%u sp=%" PRIu32 " seen=%u bad=%" PRIu32 " ign=%" PRIu32
+             " run=%s timeout=%d hold=%d tx_ok=%" PRIu32 " tx_rej=%" PRIu32 " rx_drop=%" PRIu32 " bus_off=%" PRIu32,
+             tiny_can_state_name(st.state), st.tec, st.rec, cn.setpoints, cn.setpoint_seen, cn.bad_frames,
+             cn.ignored, d.mode != TINY_MOTOR_RUN ? "none" : d.can_run ? "can" : "local",
+             d.fault_timeout, d.can_hold, st.tx_ok, st.tx_rejected, st.rx_dropped, st.bus_off);
+    return true;
+}
+
+static bool cmd_candiag(int argc, char *argv[], char *reply, size_t size)
+{
+    (void)argc;
+    (void)argv;
+    tiny_can_stats_t st;
+    tiny_can_get_stats(&st);
+    snprintf(reply, size,
+             "state=%s tx_ok=%" PRIu32 " tx_failed=%" PRIu32 " tx_rej=%" PRIu32 " free_slots=%u drv_tx_free=%u"
+             " rx=%" PRIu32 " rx_drop=%" PRIu32 " bus_off=%" PRIu32 " recoveries=%" PRIu32 " last_recovery=%s reclaimed=%" PRIu32,
+             tiny_can_state_name(st.state), st.tx_ok, st.tx_failed, st.tx_rejected, st.free_slots, st.drv_tx_free,
+             st.rx, st.rx_dropped, st.bus_off, st.recoveries, tiny_can_state_name(st.last_recovery), st.reclaimed);
     return true;
 }
 
@@ -227,8 +259,12 @@ static bool cmd_probe(int argc, char *argv[], char *reply, size_t size)
 }
 
 static const tiny_cmd_t s_cmds[] = {
-    {"STATUS", "STATUS", "uptime, firmware version, free heap, telemetry state and drops, drive mode, duty %, decay, probe",
+    {"STATUS", "STATUS", "uptime, firmware version, free heap, telemetry state and drops, drive mode, duty %, decay, probe, least free console stack since boot (bytes)",
      0, 0, cmd_status},
+    {"CAN", "CAN", "CAN state, TEC/REC, setpoints: received, last counter, bad, ignored; who runs the wheel, timeout latch, STOP hold, frames sent/rejected, RX drops, bus-offs",
+     0, 0, cmd_can},
+    {"CANDIAG", "CANDIAG", "CAN TX diagnostics: frames sent/failed/rejected, free TX slots, free driver queue places, frames received/dropped, bus-offs, recoveries and the state the last one went to, slots reclaimed after bus-offs",
+     0, 0, cmd_candiag},
     {"TELEM", "TELEM ON|OFF", "stream telemetry as CSV lines starting with T,",
      1, 1, cmd_telem},
     {"ENC", "ENC [ZERO]", "encoder position (counts) and invalid transitions; ZERO clears both first",
@@ -249,41 +285,4 @@ static const tiny_cmd_t s_cmds[] = {
      1, 1, cmd_probe},
 };
 
-static const tiny_cmd_table_t s_table = {s_cmds, sizeof s_cmds / sizeof s_cmds[0]};
-
-static void console_task(void *arg)
-{
-    static tiny_line_t line;  // static: keeps ~100 bytes off the task stack
-    char reply[TINY_CMD_REPLY_MAX];
-    uint8_t buf[32];
-
-    tiny_line_init(&line);
-    for (;;) {
-        int n = usb_serial_jtag_read_bytes(buf, sizeof buf, portMAX_DELAY);
-        for (int i = 0; i < n; i++) {
-            tiny_line_result_t r = tiny_line_feed(&line, (char)buf[i]);
-            if (r == TINY_LINE_TOO_LONG) {
-                puts("ERR line too long");
-                fflush(stdout);
-            } else if (r == TINY_LINE_READY &&
-                       tiny_cmd_execute(&s_table, line.buf, reply, sizeof reply) != TINY_CMD_EMPTY) {
-                puts(reply);
-                fflush(stdout);
-            }
-        }
-    }
-}
-
-void console_start(void)
-{
-    usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
-    cfg.tx_buffer_size = USJ_TX_BUFFER;
-    cfg.rx_buffer_size = USJ_RX_BUFFER;
-    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&cfg));
-    // Route printf/ESP_LOG through the driver too, so output is interrupt-driven
-    // and shares one path with the console reads.
-    usb_serial_jtag_vfs_use_driver();
-
-    BaseType_t ok = xTaskCreate(console_task, "console", CONSOLE_STACK, NULL, CONSOLE_PRIORITY, NULL);
-    ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
-}
+const tiny_cmd_table_t wheel_commands = {s_cmds, sizeof s_cmds / sizeof s_cmds[0]};

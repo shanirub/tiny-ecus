@@ -87,7 +87,10 @@ void encoder_start(void)
 
     // IRAM flag: the ISR keeps running while the flash is busy. It and all it
     // calls (tiny_qdec, see its linker.lf) are therefore in RAM.
-    ESP_ERROR_CHECK(gpio_install_isr_service(ESP_INTR_FLAG_IRAM));
+    // Level 3, above TWAI's level 1 (Phase 2 E.4): the C3 nests interrupts, so
+    // an encoder edge preempts the CAN handler instead of waiting for it. The
+    // flags reach esp_intr_alloc() unchanged (gpio.c, IDF 6.1).
+    ESP_ERROR_CHECK(gpio_install_isr_service(ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3));
     ESP_ERROR_CHECK(gpio_isr_handler_add(ENC_A_GPIO, encoder_isr, NULL));
     ESP_ERROR_CHECK(gpio_isr_handler_add(ENC_B_GPIO, encoder_isr, NULL));
 }
