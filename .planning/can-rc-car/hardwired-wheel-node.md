@@ -1,9 +1,9 @@
 # Build sheet: one hard-wired wheel node (no breadboard)
 
-Status: **approved for building (user, 2026-12-11)**, as a hands-on break from coding. Written 2026-12-10; the user's answers are under [Open questions](#open-questions). Questions 1 (filter capacitors) and 3 (motor cable) are still open, and neither blocks starting.
+Status: **approved for building (user, 2026-12-11)**, as a hands-on break from coding. Written 2026-12-10; the user's answers are under [Open questions](#open-questions). No RC filter in this build (user, 2026-12-11: the small capacitors aren't on hand); it stays a later option, see [The encoder filter](#the-encoder-filter-a-later-option). Question 3 (motor cable) is still open.
 
 ## Why
-The E.5 stress check found short spikes on the encoder lines: about 110 per 2 s at 80 % duty. In 2 of 7 flood runs they caused invalid transitions (findings, "Encoder glitches under load"). About half of the spikes line up with CAN edges and the rest are probably motor PWM. The breadboard node's long loose jumpers make both kinds of pickup easy. This node replaces the breadboard with short soldered wires, connectors and an RC filter. It then answers one question on the bench: **does better wiring remove the glitches?** If it does, the same build is the pattern for the four car nodes.
+The E.5 stress check found short spikes on the encoder lines: about 110 per 2 s at 80 % duty. In 2 of 7 flood runs they caused invalid transitions (findings, "Encoder glitches under load"). About half of the spikes line up with CAN edges and the rest are probably motor PWM. The breadboard node's long loose jumpers make both kinds of pickup easy. This node replaces the breadboard with short soldered wires and connectors. It then answers one question on the bench: **does better wiring alone remove the glitches?** If it does, the same build is the pattern for the four car nodes.
 
 The breadboard node stays exactly as it is (user, 2026-12-10). It is the reference: both nodes run the same tests with the same motor.
 
@@ -32,8 +32,6 @@ The breadboard node stays exactly as it is (user, 2026-12-10). It is the referen
 | WAGO 221-413 (3-port) | 2 | joining the PSU leads, bench only |
 | 22 AWG solid core: black, red, orange, yellow, brown, white, purple, green, blue | short pieces | links between modules |
 | 20 AWG silicone stranded, red + black | ≈ 20 cm each | motor supply (VM) |
-| 1 kΩ resistor | 2 | encoder filter |
-| Small ceramic capacitor: 1 nF (`102`), or 10 nF (`103`) / 470 pF (`471`) with a matching resistor | 2 | encoder filter, fitted last; **not known to be owned**, see [open question 1](#open-questions) |
 | 470 µF 50 V electrolytic | 1 | bulk cap at the driver |
 | 100 nF ceramic (marked `104`) | 2 | at the driver's VM, and across the motor outputs |
 | Heat-shrink, heat gun, soldering iron, double-sided foam tape | | |
@@ -49,7 +47,6 @@ flowchart LR
         c3["ESP32-C3<br/>Super Mini"]
         drv["DRV8833<br/>module"]
         hub(["GND hub<br/>WAGO 221-415"])
-        rc["2 × RC filter<br/>1 kΩ + 1 nF"]
     end
     motor["Motor + encoder"]
     gw["Gateway<br/>orange breadboard"]
@@ -59,8 +56,7 @@ flowchart LR
     psu -->|"VM, 20 AWG red/black, via WAGO"| drv
     c3 -->|"AIN1, AIN2, STBY"| drv
     drv -->|"AO1, AO2 to the motor"| motor
-    motor -->|"A, B, twisted with GND"| rc
-    rc -->|"GPIO6, GPIO20"| c3
+    motor -->|"A, B to GPIO6, GPIO20, twisted with GND"| c3
     c3 -->|"TX GPIO4, RX GPIO3, 3V3"| can
     can -->|"bus pigtail: 5 V, GND, CANH, CANL"| gw
     c3 -.->|"debug pigtails"| la
@@ -88,7 +84,7 @@ Put the three modules in a row with the C3 in the middle, since it talks to both
 
 ## Netlist
 
-Pins come from `firmware/wheel_node/main/pins.h`. DRV8833 pin names are from findings ("DRV8833 module"). Before soldering, check every label on *your* spare modules: they are read off the silkscreen, and boards from different sellers can differ.
+Pins come from `firmware/wheel_node/main/pins.h`. DRV8833 pin names are from findings ("DRV8833 module") and match `docs/images/drv8833 module back.webp`. The CAN adapter's logic header is printed **3.3V, GND, RX, TX** (`docs/images/can adaptor front.webp`); the plans call RX and TX "CRX" and "CTX". Its bus side has a 2-pin header and a screw terminal, both CANH and CANL only, with no GND. Before soldering, check every label on *your* spare modules: they are read off the silkscreen, and boards from different sellers can differ.
 
 ### Logic links (22 AWG solid)
 
@@ -97,23 +93,23 @@ Pins come from `firmware/wheel_node/main/pins.h`. DRV8833 pin names are from fin
 | L1 | C3 GPIO5 | DRV AIN1 | orange | 3–6 cm |
 | L2 | C3 GPIO7 | DRV AIN2 | yellow | 3–6 cm |
 | L3 | C3 GPIO10 | DRV STBY | brown | 3–6 cm |
-| L4 | C3 GPIO4 (TX) | adapter CTX | white | 3–5 cm |
-| L5 | C3 GPIO3 (RX) | adapter CRX | purple | 3–5 cm |
-| L6 | C3 3V3 | adapter VCC (3V3) | red | 3–5 cm |
+| L4 | C3 GPIO4 (TX) | adapter CTX (printed TX) | white | 3–5 cm |
+| L5 | C3 GPIO3 (RX) | adapter CRX (printed RX) | purple | 3–5 cm |
+| L6 | C3 3V3 | adapter 3.3V | red | 3–5 cm |
 | L7 | C3 GND | GND hub | black | ≤ 5 cm |
 | L8 | DRV GND (left row, bottom pin) | GND hub | black | ≤ 6 cm |
 | L9 | adapter GND | GND hub | black | ≤ 5 cm |
 
-### Encoder (the motor cable's own wires, then the filter)
+### Encoder (the motor cable's own wires, straight to the C3)
 
-| # | From | Through | To | Notes |
-|---|---|---|---|---|
-| E1 | cable green (A) | 1 kΩ inline, in heat-shrink, ≤ 3 cm from the C3 | 22 AWG green → C3 **GPIO6** | |
-| E2 | cable blue (B) | 1 kΩ inline, in heat-shrink, ≤ 3 cm from the C3 | 22 AWG blue → C3 **GPIO20** | |
-| E3 | 1 nF | | between C3 GPIO6 and C3 GND | solder at the pins themselves; if the pins are on opposite edges, extend one leg with a short wire in heat-shrink |
-| E4 | 1 nF | | between C3 GPIO20 and C3 GND | same |
-| E5 | cable inner red (V) | | C3 3V3 | **never the outer red: that's motor +** |
-| E6 | cable yellow (GND) | | GND hub | |
+| # | From | To | Notes |
+|---|---|---|---|
+| E1 | cable green (A) | C3 **GPIO6** | the cable's own wire, or extend it with 22 AWG green |
+| E2 | cable blue (B) | C3 **GPIO20** | the cable's own wire, or extend it with 22 AWG blue |
+| E5 | cable inner red (V) | C3 3V3 | **never the outer red: that's motor +** |
+| E6 | cable yellow (GND) | GND hub | |
+
+(E3 and E4 are kept free for the filter capacitors, if they're added later.)
 
 The green and blue 22 AWG wires match the cable's own colors for A and B, and the analyzer's habit (A green, B blue).
 
@@ -130,36 +126,36 @@ The green and blue 22 AWG wires match the cable's own colors for A and B, and th
 | P7 | 100 nF | DRV AO1 ↔ AO2 | as on the bench |
 
 ### GND hub (WAGO 221-415, next to the C3)
-Its five ports: L7 (C3), L8 (DRV logic GND), L9 (adapter), E6 (encoder GND), D-ENC pin 1 (debug GND). The C3 GND pin itself carries L7 plus the two 1 nF legs. The adapter GND pin carries L9, the bus GND and the debug-CAN GND.
+Its five ports: L7 (C3), L8 (DRV logic GND), L9 (adapter), E6 (encoder GND), D-ENC pin 1 (debug GND). The adapter GND pin carries L9 and the bus GND.
 
 ### Connectors (JST-XH 4-pin pigtails)
 
 | Connector | Pin 1 | Pin 2 | Pin 3 | Pin 4 | Node end soldered to |
 |---|---|---|---|---|---|
-| **BUS** | 5 V: **not connected**, end insulated in heat-shrink (see below) | GND | CANH | CANL | adapter GND, CANH, CANL (its 2-pin bus header) |
+| **BUS** | 5 V: **not connected**, end insulated in heat-shrink (see below) | GND | CANH | CANL | GND: the adapter's GND header pin (the bus side has none). CANH, CANL: the adapter's 2-pin bus header, soldered; the screw terminal stays free |
 | **DBG-ENC** | GND | ENC A | ENC B | GPIO1 (ISR probe) | GND hub, C3 GPIO6, C3 GPIO20, C3 GPIO1 |
-| **DBG-CAN** | GND | C3 TX | C3 RX | not connected | adapter GND, C3 GPIO4, C3 GPIO3 |
+| **DBG-CAN** | not connected | C3 TX | C3 RX | not connected | C3 GPIO4, C3 GPIO3. No GND needed: the analyzer's ground comes through DBG-ENC pin 1, and both connectors are used together |
 
 - **The BUS pin order (5 V, GND, CANH, CANL) is proposed as the project standard.** The Phase 3 harness uses the same order, so any node plugs into any bus socket.
 - **Why 5 V isn't connected yet:** on the bench the C3 is powered by USB. Feeding 5 V from the bus into the C3's 5 V pin at the same time could push current back into the PC's USB port, depending on how the Super Mini joins those two (not checked). The 5 V wire gets connected in Phase 5, when the battery's 5 V buck feeds the bus and USB is unplugged.
 - The pigtail wire colors are fixed by the pigtails. Write down the actual colors per pin once they're soldered (a small table in the progress log), so the analyzer side can be matched later.
-- **The debug taps are at the C3 pins, after the filter**, so the analyzer sees what the C3 sees. Leave both debug connectors unplugged during normal runs.
+- **The debug taps are at the C3 pins**, so the analyzer sees what the C3 sees. Leave both debug connectors unplugged during normal runs.
 - **Analyzer side:** on the mating halves, strip and tin the wire ends for the analyzer's clips. Channel map, unchanged from findings: D1 = C3 TX, D3 = ENC A, D4 = ISR probe, D5 = ENC B; D0 and D2 stay on the gateway.
 - **Gateway side (bench):** the BUS pigtail's mating half. Tin its GND, CANH and CANL ends and plug them into the orange breadboard's rows where the gateway adapter's CANH, CANL and GND are. Insulate its 5 V end.
 
-## The encoder filter: why 1 kΩ + 1 nF
-- τ = 1 kΩ × 1 nF = 1 µs.
-- **Spikes:** the measured spikes are under 1 µs. A full 0 → 3.3 V spike lasting t µs only reaches 3.3 × (1 − e^(−t)) volts. The C3 reads "high" above about 2.5 V (from memory of the datasheet, not re-checked), which takes about 1.4 µs. So spikes under about 1 µs no longer register, and spikes of the opposite polarity behave the same way.
-- **Real edges** get about 0.7 µs of delay to the switching point, the same on A and B, so the A/B order is kept. The closest real A↔B spacing measured is 4.4 µs (findings), 4× τ or more.
-- **Load:** a push-pull output sees at most 3.3 mA while charging 1 nF through 1 kΩ, which is fine. findings only say "push-pull or internally pulled up". If the encoder pulls its outputs up through a resistor instead, rising edges get slower than computed here; the analyzer check after fitting the caps shows this. The C3's internal pull-up stays on (`encoder.c`); with 1 kΩ in series it changes nothing.
-- These are starting values. The bench runs check them: the counts per turn must match the breadboard node, and the analyzer shows the rounded edges.
+## The encoder filter: a later option
+Not in this build (user, 2026-12-11: the parts aren't on hand). If the wiring alone doesn't remove the glitches, the filter is the next step:
+- One resistor in series in each encoder line near the C3, and one small capacitor from each C3 encoder pin to GND (E3, E4). Together they form an RC low-pass filter with **τ = R·C ≈ 1 µs**: long enough that spikes shorter than about 1 µs don't reach the C3's switching level, short compared to the ≈ 14 µs between real edges.
+- Parts that give τ = 1 µs: 1 kΩ + 1 nF (marked `102`), 100 Ω + 10 nF (`103`), or 2.2 kΩ + 470 pF (`471`). The 100 nF (`104`) and the 470 µF are far too big: with 1 kΩ, τ = 100 µs and 0.47 s, and the line would never follow the real edges.
+- Adding it later is easy: each capacitor is one joint between a C3 pin and GND, and each resistor goes inline in its wire, in heat-shrink.
+- One unknown: findings say the encoder outputs are "push-pull or internally pulled up". If they're pulled up through a resistor, rising edges get slower than computed. The analyzer would show it.
 
 ## Build order
-1. **Check the spare modules.** Find the C3's GPIO and 3V3/GND/5V pins, the DRV8833's pins and the adapter's pins on their silkscreens. A photo of each side helps me check them against this sheet.
+1. **Check the spare modules.** The DRV8833 and CAN adapter labels are already checked against the photos in `docs/images/` (see [Netlist](#netlist)); confirm that your spares look the same. There is no photo of the C3 Super Mini yet: find its GPIO and 3V3/GND/5V pins on its silkscreen. A photo of both sides of it would let me check them against this sheet.
 2. **Plan the motor connection.** Make sure the motor cable unplugs at the motor's encoder board, so the node can keep this cable. Decide where to cut off its Dupont ends ([open question 3](#open-questions)).
 3. **Lay the three modules out** on the bench as in [Layout](#layout) and cut every wire to length before soldering anything.
 4. **Solder the logic links L1–L9 and the GND hub.** Slide heat-shrink on before each joint. Solder near the base of each header pin so the tips stay free for clips.
-5. **Encoder:** split the motor cable and twist the encoder group. Fit the inline 1 kΩ resistors (E1, E2, E5, E6). Leave the two caps at the C3 pins (E3, E4) for later: they are soldered between a header pin and GND, easy to add after the first comparison, and only if the right value is on hand.
+5. **Encoder:** split the motor cable, twist the encoder group and solder E1, E2, E5 and E6.
 6. **Motor power:** VM and GND (20 AWG), the 470 µF + 100 nF at the driver, the motor pair and the 100 nF across AO1/AO2 (P1–P7).
 7. **Connectors:** BUS, DBG-ENC and DBG-CAN. Insulate the BUS 5 V end. Add heat-shrink plus a dab of hot glue where each pigtail leaves a joint (strain relief).
 8. **Tape the modules down** with double-sided foam tape onto a scrap of acrylic or cardboard for the bench. The final mounting on the chassis comes with the chassis work. Foam tape peels off if a module needs rework.
@@ -170,10 +166,10 @@ Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the le
 | # | Probe | Expected | Why |
 |---|---|---|---|
 | R1 | GPIO5↔AIN1, GPIO7↔AIN2, GPIO10↔STBY | ≈ 0 each | motor control links |
-| R2 | GPIO4↔CTX, GPIO3↔CRX, 3V3↔adapter VCC | ≈ 0 each | CAN links |
+| R2 | GPIO4↔adapter TX, GPIO3↔adapter RX, 3V3↔adapter 3.3V | ≈ 0 each | CAN links |
 | R3 | C3 GND ↔ DRV GND, adapter GND, BUS pin 2, DBG pins 1 | ≈ 0 each | one ground |
-| R4 | encoder A pin at the motor connector ↔ C3 GPIO6; same for B ↔ GPIO20 | ≈ 1 kΩ (2 kΩ range) | resistor in place, A/B not swapped |
-| R5 | C3 GPIO6 ↔ GND, GPIO20 ↔ GND | not ≈ 0; OL without the caps, high or slowly climbing with them | nothing shorted |
+| R4 | encoder A pin at the motor connector ↔ C3 GPIO6; same for B ↔ GPIO20 | ≈ 0 each; A ↔ GPIO20 reads OL | A/B not swapped |
+| R5 | C3 GPIO6 ↔ GND, GPIO20 ↔ GND | OL | nothing shorted |
 | R6 | encoder V pin at the motor connector ↔ C3 3V3 | ≈ 0 | encoder supply |
 | R7 | **motor `+` ↔ encoder V** (the two reds) | OL (open) | **motor voltage must never reach the encoder** |
 | R8 | 3V3 ↔ VM | OL | no supply cross |
@@ -215,12 +211,12 @@ Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the le
    - **Runs per node:**
      - 2 × `DUTY 80 10` without the flood, then 10 × with the flood, recording `ENC` invalid after each;
      - then 2 flood runs with the analyzer on DBG-ENC (or the clips, on the breadboard node), counting spikes per 2 s.
-   - **Wiring first, then filter:** the first comparison runs without the caps (resistors in, caps not soldered). If it already passes, the wiring alone removed the glitches. If not, fit the caps and run the comparison again.
+   - **If it fails:** the wiring alone didn't remove the glitches. The analyzer runs show which kind is left (lined up with CAN edges or with the motor PWM), and the filter is the next step.
 
 ### Pass criteria
 - New node: **0 invalid in all 10 flood runs.** If nothing had changed (2 of 7 runs had invalids before), 10 clean runs in a row would happen by chance only about 3 % of the time.
 - Analyzer: spikes per 2 s near 0, against about 110 on the breadboard node in the same session.
-- Counts per wheel turn within ± 1 % of the breadboard node's (the filter doesn't eat real edges).
+- Counts per wheel turn within ± 1 % of the breadboard node's.
 - Every regression check in step 4 passes.
 
 ### Results go to
@@ -231,7 +227,7 @@ Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the le
 ## Open questions
 Answers from the user, 2026-12-11.
 
-1. **Filter capacitors: still open.** The filter needs a small capacitor, about 1 nF. The 470 µF caps are about 470 000 times bigger: with 1 kΩ, τ = 0.47 s, so the line would never get from low to high between two real edges, which come every 14 µs or so. The 100 nF (`104`) are still 100× too big. Candidates are small ceramic discs marked `102` (1 nF, with 1 kΩ), `103` (10 nF, with 100 Ω) or `471` (470 pF, with 2.2 kΩ). They aren't on the parts list, so they're probably not owned. Not blocking: the node is built and tested without them first (build step 5).
+1. **Filter capacitors:** the 470 µF is about 470 000 times too big (τ = 0.47 s with 1 kΩ); the filter needs about 1 nF, which isn't on hand. Decided: no filter in this build; see [The encoder filter](#the-encoder-filter-a-later-option).
 2. **JST-XH 4-pin pairs:** 10 on hand; this build uses 3. Answered.
 3. **Motor cable: still open.** Each motor's 6-wire cable has a small plug at the motor end (into the encoder board) and 6 separate Dupont sockets at the other end, which push onto breadboard pins today. For this node, one cable gets its 6 Dupont sockets cut off and its wires soldered straight into the node. Then the only plug left is the one at the motor, which is a proper locked connector. Two things to check: (a) is there a spare cable, the one from the second motor? (b) does the cable unplug from the motor's encoder board, so one motor can be moved between the two nodes for the comparison?
 4. **When:** build it now, as a hands-on break from coding (user). This doesn't change decision 1 of 2026-12-10: the breadboard node is left alone, so F still runs on it, and the comparison here feeds Phase 3.
@@ -240,4 +236,4 @@ Answers from the user, 2026-12-11.
 ## Plan changes
 - `task_plan.md`: a pointer to this sheet as a side build next to F. Phase 5's "move to soldered wiring" points here as the pattern.
 - `phase-2-can-bring-up.md`: no change; F runs on the breadboard node.
-- `docs/can-rc-car-parts-list-final.md`: small ceramic caps for the filter, if the comparison without them still fails and none are on hand.
+- `docs/can-rc-car-parts-list-final.md`: small ceramic caps and resistors for the filter, only if the comparison fails.
