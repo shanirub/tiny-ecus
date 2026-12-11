@@ -1,6 +1,6 @@
 # Build sheet: one hard-wired wheel node (no breadboard)
 
-Status: **draft for the user's review** (written 2026-12-10). Nothing gets built until the user approves it and answers the [open questions](#open-questions).
+Status: **approved for building (user, 2026-12-11)**, as a hands-on break from coding. Written 2026-12-10; the user's answers are under [Open questions](#open-questions). Questions 1 (filter capacitors) and 3 (motor cable) are still open, and neither blocks starting.
 
 ## Why
 The E.5 stress check found short spikes on the encoder lines: about 110 per 2 s at 80 % duty. In 2 of 7 flood runs they caused invalid transitions (findings, "Encoder glitches under load"). About half of the spikes line up with CAN edges and the rest are probably motor PWM. The breadboard node's long loose jumpers make both kinds of pickup easy. This node replaces the breadboard with short soldered wires, connectors and an RC filter. It then answers one question on the bench: **does better wiring remove the glitches?** If it does, the same build is the pattern for the four car nodes.
@@ -19,7 +19,7 @@ The breadboard node stays exactly as it is (user, 2026-12-10). It is the referen
 - **Debug connector:** a connector that stays on the node only so the logic analyzer can plug in.
 - **Star ground:** all grounds meet at one point. Then the motor's return current doesn't flow through the wires the logic uses as its 0 V reference.
 
-## What you need (all owned)
+## What you need (all owned, except where marked)
 
 | Item | Qty | Use |
 |---|---|---|
@@ -33,7 +33,7 @@ The breadboard node stays exactly as it is (user, 2026-12-10). It is the referen
 | 22 AWG solid core: black, red, orange, yellow, brown, white, purple, green, blue | short pieces | links between modules |
 | 20 AWG silicone stranded, red + black | ≈ 20 cm each | motor supply (VM) |
 | 1 kΩ resistor | 2 | encoder filter |
-| 1 nF ceramic capacitor (marked `102`) | 2 | encoder filter; see [open question 1](#open-questions) |
+| Small ceramic capacitor: 1 nF (`102`), or 10 nF (`103`) / 470 pF (`471`) with a matching resistor | 2 | encoder filter, fitted last; **not known to be owned**, see [open question 1](#open-questions) |
 | 470 µF 50 V electrolytic | 1 | bulk cap at the driver |
 | 100 nF ceramic (marked `104`) | 2 | at the driver's VM, and across the motor outputs |
 | Heat-shrink, heat gun, soldering iron, double-sided foam tape | | |
@@ -151,7 +151,7 @@ Its five ports: L7 (C3), L8 (DRV logic GND), L9 (adapter), E6 (encoder GND), D-E
 - τ = 1 kΩ × 1 nF = 1 µs.
 - **Spikes:** the measured spikes are under 1 µs. A full 0 → 3.3 V spike lasting t µs only reaches 3.3 × (1 − e^(−t)) volts. The C3 reads "high" above about 2.5 V (from memory of the datasheet, not re-checked), which takes about 1.4 µs. So spikes under about 1 µs no longer register, and spikes of the opposite polarity behave the same way.
 - **Real edges** get about 0.7 µs of delay to the switching point, the same on A and B, so the A/B order is kept. The closest real A↔B spacing measured is 4.4 µs (findings), 4× τ or more.
-- **Load:** the encoder's push-pull outputs see at most 3.3 mA while charging 1 nF through 1 kΩ, which is fine. The C3's internal pull-up stays on (`encoder.c`); with 1 kΩ in series it changes nothing.
+- **Load:** a push-pull output sees at most 3.3 mA while charging 1 nF through 1 kΩ, which is fine. findings only say "push-pull or internally pulled up". If the encoder pulls its outputs up through a resistor instead, rising edges get slower than computed here; the analyzer check after fitting the caps shows this. The C3's internal pull-up stays on (`encoder.c`); with 1 kΩ in series it changes nothing.
 - These are starting values. The bench runs check them: the counts per turn must match the breadboard node, and the analyzer shows the rounded edges.
 
 ## Build order
@@ -159,7 +159,7 @@ Its five ports: L7 (C3), L8 (DRV logic GND), L9 (adapter), E6 (encoder GND), D-E
 2. **Plan the motor connection.** Make sure the motor cable unplugs at the motor's encoder board, so the node can keep this cable. Decide where to cut off its Dupont ends ([open question 3](#open-questions)).
 3. **Lay the three modules out** on the bench as in [Layout](#layout) and cut every wire to length before soldering anything.
 4. **Solder the logic links L1–L9 and the GND hub.** Slide heat-shrink on before each joint. Solder near the base of each header pin so the tips stay free for clips.
-5. **Encoder:** split the motor cable and twist the encoder group. Fit the inline 1 kΩ resistors, then the two 1 nF caps at the C3 pins (E1–E6).
+5. **Encoder:** split the motor cable and twist the encoder group. Fit the inline 1 kΩ resistors (E1, E2, E5, E6). Leave the two caps at the C3 pins (E3, E4) for later: they are soldered between a header pin and GND, easy to add after the first comparison, and only if the right value is on hand.
 6. **Motor power:** VM and GND (20 AWG), the 470 µF + 100 nF at the driver, the motor pair and the 100 nF across AO1/AO2 (P1–P7).
 7. **Connectors:** BUS, DBG-ENC and DBG-CAN. Insulate the BUS 5 V end. Add heat-shrink plus a dab of hot glue where each pigtail leaves a joint (strain relief).
 8. **Tape the modules down** with double-sided foam tape onto a scrap of acrylic or cardboard for the bench. The final mounting on the chassis comes with the chassis work. Foam tape peels off if a module needs rework.
@@ -173,7 +173,7 @@ Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the le
 | R2 | GPIO4↔CTX, GPIO3↔CRX, 3V3↔adapter VCC | ≈ 0 each | CAN links |
 | R3 | C3 GND ↔ DRV GND, adapter GND, BUS pin 2, DBG pins 1 | ≈ 0 each | one ground |
 | R4 | encoder A pin at the motor connector ↔ C3 GPIO6; same for B ↔ GPIO20 | ≈ 1 kΩ (2 kΩ range) | resistor in place, A/B not swapped |
-| R5 | C3 GPIO6 ↔ GND, GPIO20 ↔ GND | not ≈ 0; high or slowly climbing | cap present, not shorted |
+| R5 | C3 GPIO6 ↔ GND, GPIO20 ↔ GND | not ≈ 0; OL without the caps, high or slowly climbing with them | nothing shorted |
 | R6 | encoder V pin at the motor connector ↔ C3 3V3 | ≈ 0 | encoder supply |
 | R7 | **motor `+` ↔ encoder V** (the two reds) | OL (open) | **motor voltage must never reach the encoder** |
 | R8 | 3V3 ↔ VM | OL | no supply cross |
@@ -215,7 +215,7 @@ Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the le
    - **Runs per node:**
      - 2 × `DUTY 80 10` without the flood, then 10 × with the flood, recording `ENC` invalid after each;
      - then 2 flood runs with the analyzer on DBG-ENC (or the clips, on the breadboard node), counting spikes per 2 s.
-   - **Optional, to separate wiring from filter:** run the new node once before fitting the 1 nF caps (resistors in, caps not yet soldered), then again with them.
+   - **Wiring first, then filter:** the first comparison runs without the caps (resistors in, caps not soldered). If it already passes, the wiring alone removed the glitches. If not, fit the caps and run the comparison again.
 
 ### Pass criteria
 - New node: **0 invalid in all 10 flood runs.** If nothing had changed (2 of 7 runs had invalids before), 10 clean runs in a row would happen by chance only about 3 % of the time.
@@ -229,13 +229,15 @@ Use the resistance mode; the meter has no beep. "≈ 0" means below 1 Ω (the le
 - `docs/requirements.md`: SAFE-03, updated from ⚠️ if it passes.
 
 ## Open questions
-1. **1 nF capacitors (`102`): do you have them?** If not, these give the same τ: 100 Ω + 10 nF (`103`), or 2.2 kΩ + 470 pF (`471`). 100 nF (`104`) is far too big: τ = 100 µs would swallow real edges.
-2. **How many 4-pin JST-XH pairs are left?** This needs 3. With only 2, drop DBG-CAN: the C3's frames can also be seen at the gateway on D2.
-3. **Motor cable:** I'd cut the Dupont ends off one cable and solder it into the node. The 6-pin plug at the motor's encoder board then becomes the motor connector, and the cable stays with the node. Is that OK, and which motor's cable? It has to unplug at the motor (please check). Dupont ends pushed onto bare pins would be loose contacts again, which is the problem we're removing.
-4. **Is this a Phase 2 item before F?** Then F runs on this node, which reverses decision 1 of 2026-12-10 (F on the current wiring).
-5. **Where the 100 nF across the motor goes:** at the driver (P7, as on the bench) or soldered right at the motor's terminals, where brush noise starts. The motor end is better for noise but modifies the motor; I'd keep it at the driver for this build unless the comparison still shows motor-noise spikes.
+Answers from the user, 2026-12-11.
 
-## If adopted: plan changes
-- `task_plan.md`: a Phase 2 item "hard-wired wheel node" before F, linking here. Phase 5's "move to soldered wiring" points here as the pattern.
-- `phase-2-can-bring-up.md`: F runs on this node, and step 10 is then a real SAFE-03 check.
-- `docs/can-rc-car-parts-list-final.md`: nothing to buy, unless question 1 or 2 says otherwise.
+1. **Filter capacitors: still open.** The filter needs a small capacitor, about 1 nF. The 470 µF caps are about 470 000 times bigger: with 1 kΩ, τ = 0.47 s, so the line would never get from low to high between two real edges, which come every 14 µs or so. The 100 nF (`104`) are still 100× too big. Candidates are small ceramic discs marked `102` (1 nF, with 1 kΩ), `103` (10 nF, with 100 Ω) or `471` (470 pF, with 2.2 kΩ). They aren't on the parts list, so they're probably not owned. Not blocking: the node is built and tested without them first (build step 5).
+2. **JST-XH 4-pin pairs:** 10 on hand; this build uses 3. Answered.
+3. **Motor cable: still open.** Each motor's 6-wire cable has a small plug at the motor end (into the encoder board) and 6 separate Dupont sockets at the other end, which push onto breadboard pins today. For this node, one cable gets its 6 Dupont sockets cut off and its wires soldered straight into the node. Then the only plug left is the one at the motor, which is a proper locked connector. Two things to check: (a) is there a spare cable, the one from the second motor? (b) does the cable unplug from the motor's encoder board, so one motor can be moved between the two nodes for the comparison?
+4. **When:** build it now, as a hands-on break from coding (user). This doesn't change decision 1 of 2026-12-10: the breadboard node is left alone, so F still runs on it, and the comparison here feeds Phase 3.
+5. **Where the motor's 100 nF goes:** decided, at the driver's AO1/AO2 pins, as on the breadboard node (P7). Background: the motor's brushes spark a little and put electrical noise on its two wires. A 100 nF cap across the two motor wires absorbs some of it. Soldering it directly onto the motor's terminals would absorb more, but modifies the motor, so it's kept as a later option if the comparison still shows motor noise.
+
+## Plan changes
+- `task_plan.md`: a pointer to this sheet as a side build next to F. Phase 5's "move to soldered wiring" points here as the pattern.
+- `phase-2-can-bring-up.md`: no change; F runs on the breadboard node.
+- `docs/can-rc-car-parts-list-final.md`: small ceramic caps for the filter, if the comparison without them still fails and none are on hand.
