@@ -42,32 +42,32 @@ The breadboard node stays exactly as it is (user, 2026-12-10). It is the referen
 
 ```mermaid
 flowchart LR
-    PSU["Bench PSU<br/>7.4 V, 1.5 A limit"]
-    subgraph NODE["Hard-wired wheel node"]
+    psu["Bench PSU<br/>7.4 V, 1.5 A limit"]
+    subgraph node ["Hard-wired wheel node"]
         direction LR
-        CAN["CAN adapter<br/>SN65HVD230"]
-        C3["ESP32-C3<br/>Super Mini"]
-        DRV["DRV8833<br/>module"]
-        HUB(("GND hub<br/>WAGO 221-415"))
-        RC["2 x RC filter<br/>1 kΩ + 1 nF"]
+        can["CAN adapter<br/>SN65HVD230"]
+        c3["ESP32-C3<br/>Super Mini"]
+        drv["DRV8833<br/>module"]
+        hub(["GND hub<br/>WAGO 221-415"])
+        rc["2 × RC filter<br/>1 kΩ + 1 nF"]
     end
-    MOTOR["Motor + encoder"]
-    GW["Gateway<br/>orange breadboard"]
-    LA["Logic analyzer"]
-    PC["PC, USB"]
+    motor["Motor + encoder"]
+    gw["Gateway<br/>orange breadboard"]
+    la["Logic analyzer"]
+    pc["PC, USB"]
 
-    PSU -- "VM, 20 AWG red/black, via WAGO" --> DRV
-    C3 -- "AIN1, AIN2, STBY" --> DRV
-    DRV -- "AO1, AO2 (motor + / -)" --> MOTOR
-    MOTOR -- "A, B, twisted with GND" --> RC
-    RC -- "GPIO6, GPIO20" --> C3
-    C3 -- "TX GPIO4, RX GPIO3, 3V3" --> CAN
-    CAN -- "bus pigtail: 5 V, GND, CANH, CANL" --> GW
-    C3 -. "debug pigtails" .-> LA
-    PC -- "USB: power + console" --> C3
-    C3 --- HUB
-    DRV --- HUB
-    CAN --- HUB
+    psu -->|"VM, 20 AWG red/black, via WAGO"| drv
+    c3 -->|"AIN1, AIN2, STBY"| drv
+    drv -->|"AO1, AO2 to the motor"| motor
+    motor -->|"A, B, twisted with GND"| rc
+    rc -->|"GPIO6, GPIO20"| c3
+    c3 -->|"TX GPIO4, RX GPIO3, 3V3"| can
+    can -->|"bus pigtail: 5 V, GND, CANH, CANL"| gw
+    c3 -.->|"debug pigtails"| la
+    pc -->|"USB: power + console"| c3
+    c3 --- hub
+    drv --- hub
+    can --- hub
 ```
 
 ## Layout
