@@ -150,14 +150,57 @@ Not in this build (user, 2026-12-11: the parts aren't on hand). If the wiring al
 - Adding it later is easy: each capacitor is one joint between a C3 pin and GND, and each resistor goes inline in its wire, in heat-shrink.
 - One unknown: findings say the encoder outputs are "push-pull or internally pulled up". If they're pulled up through a resistor, rising edges get slower than computed. The analyzer would show it.
 
+## Joint types
+The build uses only four kinds of joint. Each build step below names the one it uses. The guides were picked from search results (2026-12-12); they have photos of each step.
+
+General rules for every soldered joint:
+- **Slide the heat-shrink on before soldering,** and keep it a few cm away from the joint while you solder, or the iron's heat shrinks it too early.
+- **A good joint is shiny and smooth,** shaped like a small tent around the wire. A dull ball sitting on top means the solder didn't bond; reheat it.
+- **Pull gently on each wire after it cools** (tug test). It must not move.
+- Heat for a few seconds only, not more than about 10, so pads don't lift off the board.
+
+### J1: wire through a board hole
+- **Used on:** the DRV8833, which has no header (every wire on it).
+- **How:** strip about 3 mm, push the bare end through the hole from the labelled side, solder on the back, trim what sticks out. One wire per hole.
+- **Guides:** [iFixit: soldering best practices](https://www.ifixit.com/Guide/Soldering+Best+Practices/750) (photo per step, shows good and bad joints); [JLCPCB: how to solder wires to a circuit board](https://jlcpcb.com/blog/how-to-solder-wires-to-a-circuit-board).
+
+### J2: wire onto a header pin
+- **Used on:** the C3 and the CAN adapter, which have pins.
+- **How:** tin the pin and the stripped wire end first (a thin coat of solder on each). Lay the wire against the pin close to the board and heat both together. Keep the pin's tip free so a test clip still fits. A pin can take two wires (one on each side) when the netlist needs it.
+- **Guides:** [The New Stack: the art of soldering](https://thenewstack.io/off-the-shelf-hacker-the-art-of-soldering/) (exactly this, with header pins); [NYU ITP soldering lab](https://itp.nyu.edu/physcomp/labs/soldering/) (insulates with hot glue; we use heat-shrink where it fits).
+
+### J3: wire to wire (splice), with heat-shrink
+- **Used on:** joining a pigtail to a wire, extending a motor-cable wire that's too short, and soldering capacitor legs onto wires (a capacitor leg counts as a thin wire).
+- **How:** slide the heat-shrink on, lay the two bare ends side by side or twist them together, solder, let it cool, tug test, then slide the sleeve over so it covers the joint and some insulation on both sides, and shrink it with the heat gun.
+- **Guides:** [SparkFun: how to splice wires](https://learn.sparkfun.com/tutorials/working-with-wire/how-to-splice-wires); [iFixit: how to splice wire](https://www.ifixit.com/Guide/How+to+Splice+Wire/170901); [Instructables: inline wire splicing](https://www.instructables.com/Inline-Wire-Splicing).
+
+### J4: WAGO lever connector
+- **Used on:** the GND hub (221-415) and the PSU leads on the bench (221-413). No solder.
+- **How:** strip 11 mm (the gauge is printed on the connector's side), lift the lever, push the wire in fully, close the lever. To remove: lift the lever, pull the wire out.
+- **Wire size:** 24–12 AWG (findings). 22 AWG solid and 20 AWG fit. If a pigtail's wire is thinner than 24 AWG, splice a short piece of 22 AWG onto it first (J3) and put that into the WAGO.
+- **Guide:** [WAGO 221 handling instructions](https://wago.com/us/221-handling-instructions).
+
 ## Build order
 1. **Check the spare modules.** The DRV8833 and CAN adapter labels are already checked against the photos in `docs/images/` (see [Netlist](#netlist)); confirm that your spares look the same. There is no photo of the C3 Super Mini yet: find its GPIO and 3V3/GND/5V pins on its silkscreen. A photo of both sides of it would let me check them against this sheet.
 2. **Plan the motor connection.** Make sure the motor cable unplugs at the motor's encoder board, so the node can keep this cable. Decide where to cut off its Dupont ends ([open question 3](#open-questions)).
 3. **Lay the three modules out** on the bench as in [Layout](#layout) and cut every wire to length before soldering anything.
-4. **Solder the logic links L1–L9 and the GND hub.** Slide heat-shrink on before each joint. On the C3 and the adapter, solder near the base of each header pin so the tips stay free for clips. On the DRV8833, push each wire through its hole from the labelled side and solder it on the other side.
-5. **Encoder:** split the motor cable, twist the encoder group and solder E1, E2, E5 and E6.
-6. **Motor power:** VM and GND (20 AWG), the 470 µF + 100 nF at the driver, the motor pair and the 100 nF across AO1/AO2 (P1–P7).
-7. **Connectors:** BUS, DBG-ENC and DBG-CAN. Insulate the BUS 5 V end. Add heat-shrink plus a dab of hot glue where each pigtail leaves a joint (strain relief).
+4. **Logic links L1–L9 and the GND hub.**
+   - C3 and adapter ends: [J2](#j2-wire-onto-a-header-pin).
+   - DRV8833 ends (AIN1, AIN2, STBY, left-row GND): [J1](#j1-wire-through-a-board-hole).
+   - The other end of the black GND links L7–L9, in the hub: [J4](#j4-wago-lever-connector).
+5. **Encoder:** split the motor cable and twist the encoder group (A, B, GND, V).
+   - E1, E2, E5 at the C3 pins: [J2](#j2-wire-onto-a-header-pin).
+   - A cable wire that's too short, extended with 22 AWG of the same color: [J3](#j3-wire-to-wire-splice-with-heat-shrink).
+   - E6, the yellow GND, in the hub: [J4](#j4-wago-lever-connector).
+6. **Motor power (P1–P7).**
+   - 20 AWG red and black into VM and its neighbouring GND hole, and the motor pair into AO1/AO2: [J1](#j1-wire-through-a-board-hole).
+   - The 470 µF and 100 nF legs onto the red/black wires, and the 100 nF across the motor wires: [J3](#j3-wire-to-wire-splice-with-heat-shrink).
+   - The PSU ends of the red/black wires, on the bench: [J4](#j4-wago-lever-connector).
+7. **Connectors: BUS, DBG-ENC and DBG-CAN.**
+   - Pigtail wires onto the C3 pins, the adapter's GND pin and its 2-pin bus header: [J2](#j2-wire-onto-a-header-pin).
+   - DBG-ENC's GND into the hub: [J4](#j4-wago-lever-connector).
+   - A pigtail wire that needs extending: [J3](#j3-wire-to-wire-splice-with-heat-shrink).
+   - Insulate the BUS 5 V end with heat-shrink. Add a dab of hot glue where each pigtail leaves its joint (strain relief).
 8. **Tape the modules down** with double-sided foam tape onto a scrap of acrylic or cardboard for the bench. The final mounting on the chassis comes with the chassis work. Foam tape peels off if a module needs rework.
 
 ## Checks before power (unpowered: USB, PSU and bus all unplugged)
